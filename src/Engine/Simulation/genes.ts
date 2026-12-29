@@ -22,7 +22,7 @@ export const BODY_BUDGET = 2.4;
 
 export const MAX_VISION = 1.5;
 /** Small bodies lose heat faster than they can eat: below 0.75, being tiny is inefficient. */
-const HEAT_LOSS = 0.5;
+const HEAT_LOSS = 0.4;
 const LONGEVITY = 2200;
 /** How much a slow life slows movement. */
 const SLUGGISH = 0.4;
