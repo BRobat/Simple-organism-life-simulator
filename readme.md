@@ -42,7 +42,11 @@ animation in `shaders/critter/vertex.glsl`.
 ### Trade-offs
 
 - `speed`, `swimming`, `climbing`, `attack`, `armor`, `vision` and `photosynthesis` share one body budget.
-- Some work directly against each other: fins ruin climbing and walking, armor is slow, sinks and shades leaves, leaves slow you down.
+- Some work directly against each other: fins ruin climbing and walking, armor is slow, sinks and shades leaves, leaves slow you down and spoil digestion.
 - `diet` goes from plants to meat, and being in between is worse than the average of both.
-- `lifespan` slows everything down: eating, growing, moving on to the next brood. `fertility` gives more but smaller offspring and a shorter life.
+- `size` wins fights and light, but needs more food. Tiny bodies lose heat, so they get less out of what they eat.
+- `lifespan` slows everything down: eating, moving, growing, the next brood. `fertility` gives more but smaller offspring and a shorter life.
 - Everything built costs upkeep.
+
+The balance only shows over a long run. `npm run evolve` simulates a full hour (108,000 ticks) and prints who lives off
+what and where the genes go. `npm run evolve -- <seed> <ticks> <radius>` changes the run.

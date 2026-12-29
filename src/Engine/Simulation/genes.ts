@@ -21,6 +21,11 @@ export const BUDGETED: GeneName[] = ['speed', 'swimming', 'climbing', 'attack', 
 export const BODY_BUDGET = 2.4;
 
 export const MAX_VISION = 1.5;
+/** Small bodies lose heat faster than they can eat: below 0.75, being tiny is inefficient. */
+const HEAT_LOSS = 0.5;
+const LONGEVITY = 2200;
+/** How much a slow life slows movement. */
+const SLUGGISH = 0.4;
 
 /** What a genome amounts to in the world. Speeds are world units per tick, energy costs are per tick. */
 export interface Traits {
@@ -83,6 +88,7 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
     const radius = 0.045 + 0.08 * size;
     const mass = (radius / 0.085) ** 2;
     const pace = 1.35 - 0.7 * slow;
+    const vigor = 1.2 - SLUGGISH * slow;
     const swim = swimming * (1 - 0.4 * climbing) * (1 - 0.35 * shell);
     const grip = climbing * (1 - 0.75 * swimming) * (1 - 0.4 * size);
 
@@ -91,21 +97,21 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
         mass,
         maxHp: (25 + 75 * size) * (1 + 0.3 * shell),
         maxEnergy: 15 + 55 * mass,
-        walkSpeed: (0.011 + 0.034 * speed) * (1 - 0.6 * swimming) * (1 - 0.35 * shell) * (1 - 0.25 * size) * (1 - 0.45 * leaves),
-        swimSpeed: (0.004 + 0.042 * swim) * (0.65 + 0.5 * speed) * (1 - 0.3 * leaves),
+        walkSpeed: (0.011 + 0.034 * speed) * (1 - 0.6 * swimming) * (1 - 0.35 * shell) * (1 - 0.25 * size) * (1 - 0.45 * leaves) * vigor,
+        swimSpeed: (0.004 + 0.042 * swim) * (0.65 + 0.5 * speed) * (1 - 0.3 * leaves) * vigor,
         swim,
         maxSlope: 0.3 + 1.7 * grip,
         damage: (1.5 + 24 * attack) * (0.5 + 0.8 * size),
         armor: 0.8 * shell,
         vision: 0.4 + (MAX_VISION - 0.4) * eyes,
-        photoGain: leaves * (1 - 0.6 * shell) * (1 - 0.4 * attack),
-        plantGain: (1 - diet) ** 1.7 * (1 - 0.5 * attack) * (1 - 0.4 * leaves),
-        meatGain: diet ** 1.7 * (1 - 0.5 * leaves),
+        photoGain: leaves * (1 - 0.6 * shell) * (1 - 0.4 * attack) * (1 - 0.5 * diet),
+        plantGain: (1 - diet) ** 1.7 * (1 - 0.5 * attack) * (1 - 0.7 * leaves),
+        meatGain: diet ** 1.7 * (1 - 0.95 * leaves),
         pace,
-        upkeep: mass ** 0.75 * pace * (0.4 + 0.45 * speed + 0.3 * swimming + 0.3 * climbing + 0.4 * attack
-            + 0.35 * shell + 0.45 * eyes + 0.2 * leaves),
+        upkeep: mass ** HEAT_LOSS * pace * (0.4 + 0.45 * speed + 0.3 * swimming + 0.3 * climbing + 0.4 * attack
+            + 0.35 * shell + 0.2 * eyes + 0.2 * leaves),
         appetite: mass ** 0.75 * pace,
-        lifespan: 1800 + 5200 * slow - 1000 * fertility,
+        lifespan: 1800 + LONGEVITY * slow - 1000 * fertility,
         litter: 1 + Math.floor(fertility * 3.999),
         birthSize: 0.7 - 0.35 * fertility,
     };

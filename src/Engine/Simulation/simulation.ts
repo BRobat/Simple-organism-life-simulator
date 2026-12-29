@@ -26,7 +26,9 @@ const VEG_SLICES = 60;
 // Energy economy, per tick unless noted
 const UPKEEP = 0.045;
 const MOVE_COST = 0.03;
-const PHOTO_INCOME = 0.95;
+const PHOTO_INCOME = 1.3;
+const SHADE = 120;             // how much crowding cuts sunlight
+const SHADE_RANGE = 0.6;
 const GRAZE_RATE = 0.55;
 const PLANT_ENERGY = 240;      // per unit of area at full growth
 const REGROWTH = 0.0014;       // share of standing crop
@@ -85,6 +87,8 @@ export class Simulation {
     readonly age: Float32Array;
     /** Current size as a share of adult size. */
     readonly growth: Float32Array;
+    /** Lifetime energy by source, three per critter: sun, plants, meat. */
+    readonly eaten: Float32Array;
     readonly inWater: Uint8Array;
     readonly activity: Uint8Array;
     readonly effect: Uint8Array;
@@ -144,6 +148,7 @@ export class Simulation {
         this.energy = f(); this.hp = f(); this.age = f(); this.growth = f();
         this.height = f(); this.throttle = f(); this.shade = f();
         this.cooldown = f(); this.broodCooldown = f();
+        this.eaten = f(3 * n);
         this.inWater = new Uint8Array(n);
         this.activity = new Uint8Array(n);
         this.effect = new Uint8Array(n);
@@ -211,6 +216,10 @@ export class Simulation {
         this.hy[i] = this.random.signed();
         this.hz[i] = this.random.signed();
         this.wx[i] = this.wy[i] = this.wz[i] = 0;
+        // until it has eaten, judge it by what its body is made for
+        this.eaten[i * 3] = traits.photoGain;
+        this.eaten[i * 3 + 1] = traits.plantGain;
+        this.eaten[i * 3 + 2] = traits.meatGain;
         this.strength[i] = this.menace(i);
         this.place(i, x, y, z);
     }
@@ -356,7 +365,9 @@ export class Simulation {
                     if (d < contact * 1.15) {
                         pushX -= dx / d; pushY -= dy / d; pushZ -= dz / d;
                     }
-                    if (d < 0.45) shade += other * (0.45 - d);
+                    // Leaves shade leaves, so sun feeders do well when rare and hold themselves back when common.
+                    // Taller neighbours take most of the light, shorter ones hardly matter.
+                    if (d < SHADE_RANGE) shade += (SHADE_RANGE - d) * (0.02 + t.photoGain[j]) * 2 * other * other / (other + size);
 
                     const dr = genes[gj + G.red] - red, dg = genes[gj + G.green] - green, db = genes[gj + G.blue] - blue;
                     if (dr * dr + dg * dg + db * db < KIN_DISTANCE_SQ) {
@@ -524,7 +535,9 @@ export class Simulation {
         if (e < maxEnergy) {
             if (t.photoGain[i] > 0.02) {
                 const r = this.terrain.radius;
-                e += PHOTO_INCOME * t.photoGain[i] * appetite * this.light(this.x[i], this.z[i], r) / (1 + 25 * this.shade[i]);
+                const sun = PHOTO_INCOME * t.photoGain[i] * appetite * this.light(this.x[i], this.z[i], r) / (1 + SHADE * this.shade[i]);
+                this.eaten[i * 3] += sun;
+                e += sun;
             }
             if (t.plantGain[i] > 0.05) {
                 const c = this.cell[i], crop = this.vegetation[c];
@@ -532,6 +545,7 @@ export class Simulation {
                 const bite = Math.min(crop * 0.5 * this.cellEnergy,
                     GRAZE_RATE * t.plantGain[i] * appetite * crop / (crop + 0.15) * (1 - 0.6 * this.throttle[i]));
                 this.vegetation[c] = crop - bite / this.cellEnergy;
+                this.eaten[i * 3 + 1] += bite;
                 e += bite;
             }
         }
@@ -591,6 +605,7 @@ export class Simulation {
         if (j >= n) {
             const bite = Math.min(this.meat[j - n], FEED_RATE * appetite);
             this.meat[j - n] -= bite;
+            this.eaten[i * 3 + 2] += bite * t.meatGain[i];
             return e + bite * t.meatGain[i];
         }
 

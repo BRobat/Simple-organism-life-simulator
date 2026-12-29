@@ -10,9 +10,9 @@ import type { CritterInfo, Stats } from '../Simulation/snapshot.ts'
 
 export const DEFAULT_SETTINGS: SimulationSettings = {
     seed: 1,
-    organisms: 3000,
-    maxPopulation: 12000,
-    radius: 12,
+    organisms: 5000,
+    maxPopulation: 20000,
+    radius: 16,
     water: 0.5,
     mountains: 1,
     gravity: 1,

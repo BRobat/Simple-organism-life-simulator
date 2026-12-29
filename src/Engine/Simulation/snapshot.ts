@@ -91,7 +91,7 @@ export class SnapshotWriter {
             out[o + 18] = genes[g + G.diet];
             out[o + 19] = traits.photoGain[i];
 
-            const sun = traits.photoGain[i], plants = traits.plantGain[i], meat = traits.meatGain[i];
+            const sun = s.eaten[p], plants = s.eaten[p + 1], meat = s.eaten[p + 2];
             if (sun > plants && sun > meat) sunFeeders++;
             else if (plants > meat) grazers++;
             else meatEaters++;
