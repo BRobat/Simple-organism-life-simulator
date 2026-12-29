@@ -2,13 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BUDGETED, G, GENE_COUNT, SAFE_LAND, SAFE_SWIM, express } from '../src/Engine/Simulation/genes.ts';
 import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
-import { Simulation } from '../src/Engine/Simulation/simulation.ts';
+import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
 import type { SimulationSettings } from '../src/Engine/Simulation/simulation.ts';
 import { STRIDE, SnapshotWriter, describe, pick } from '../src/Engine/Simulation/snapshot.ts';
 import { Terrain, faceDirection } from '../src/Engine/Simulation/terrain.ts';
 
 const settings = (overrides: Partial<SimulationSettings> = {}): SimulationSettings => ({
-    seed: 3, organisms: 800, maxPopulation: 3000, radius: 7, water: 0.5, mountains: 1, gravity: 1, ...overrides,
+    ...DEFAULT_SETTINGS, seed: 3, organisms: 800, maxPopulation: 3000, radius: 7, ...overrides,
 });
 
 const run = (simulation: Simulation, ticks: number) => {
@@ -49,9 +49,9 @@ test('height lookup matches the grid vertices, and faces meet without cracks', (
 
 test('no gene is free: raising any body gene makes something better and something worse', () => {
     const good: TraitName[] = ['maxHp', 'maxEnergy', 'walkSpeed', 'swimSpeed', 'maxSlope', 'damage', 'armor', 'vision',
-        'photoGain', 'plantGain', 'meatGain', 'lifespan', 'litter', 'birthSize', 'appetite'];
+        'photoGain', 'plantGain', 'meatGain', 'lifespan', 'litter', 'birthSize', 'appetite', 'resistance'];
     const bad: TraitName[] = ['upkeep'];
-    for (const name of [...BUDGETED, 'size', 'diet', 'lifespan', 'fertility'] as const) {
+    for (const name of [...BUDGETED, 'size', 'diet', 'lifespan', 'fertility', 'immunity'] as const) {
         for (const [from, to] of [[0.1, 0.4], [0.4, 0.7], [0.7, 1]]) {
             const before = express(genome({ [name]: from })), after = express(genome({ [name]: to }));
             const change = (trait: keyof Traits) => after[trait] - before[trait];
@@ -139,4 +139,73 @@ test('clicking finds the critter under the ray, but not through the planet', () 
     assert.equal(pick(s, at(-30), at(1)), 0);
     assert.equal(describe(s, s.uid[i])?.uid, s.uid[i]);
     assert.equal(describe(s, 999), undefined);
+});
+
+test('land is mostly plains, with real mountains too', () => {
+    for (const seed of [1, 2, 5]) {
+        const { heights, resolution: n, radius } = new Terrain(settings({ seed, radius: 16 }));
+        const spacing = radius * Math.PI / 2 / n, slopes: number[] = [];
+        for (let v = 0; v < heights.length; v++) {
+            const column = v % (n + 1), row = Math.floor(v / (n + 1)) % (n + 1);
+            if (heights[v] <= 0 || column === n || row === n) continue;
+            slopes.push(Math.hypot(heights[v + 1] - heights[v], heights[v + n + 1] - heights[v]) / spacing);
+        }
+        const share = (test: (slope: number) => boolean) => slopes.filter(test).length / slopes.length;
+        assert.ok(share((slope) => slope < 0.25) > 0.5, `plains: ${share((slope) => slope < 0.25)}`);
+        assert.ok(share((slope) => slope > 0.8) > 0.05, `steep: ${share((slope) => slope > 0.8)}`);
+    }
+});
+
+test('disease spreads in a crowd, kills, and immunity helps', () => {
+    const outcome = (immunity: number) => {
+        const s = new Simulation(settings({ radius: 6, organisms: 1500, maxPopulation: 1500, volcanoes: 0, disease: 0 }));
+        // one big family, some of it sick
+        for (let k = 0; k < s.population; k++) {
+            const i = s.alive[k];
+            for (const marker of ['red', 'green', 'blue'] as const) s.genes[i * GENE_COUNT + G[marker]] = 0.5;
+            s.traits.resistance[i] = immunity;
+            if (k % 30 === 0) s.sick[i] = 200;
+        }
+        const infected = new Set(Array.from(s.alive).filter((i) => s.sick[i] > 0));
+        for (let t = 0; t < 150; t++) {
+            s.step();
+            for (let k = 0; k < s.population; k++) if (s.sick[s.alive[k]] > 0) infected.add(s.alive[k]);
+        }
+        const caught = infected.size;
+        return { caught, died: run(s, 250).deaths[5] };
+    };
+    const weak = outcome(0), strong = outcome(1);
+    assert.ok(weak.caught > 150, `caught ${weak.caught}`);
+    assert.ok(weak.died > 0);
+    assert.ok(strong.caught < weak.caught / 2 && strong.died < weak.died, JSON.stringify({ weak, strong }));
+});
+
+test('without disease and volcanoes nobody dies of them', () => {
+    const s = run(new Simulation(settings({ disease: 0, volcanoes: 0 })), 1500);
+    assert.equal(s.deaths[5] + s.deaths[6], 0);
+    assert.equal(s.volcanoes.eruptions, 0);
+});
+
+test('a volcano raises the ground, burns it, darkens the sky and leaves it fertile', () => {
+    const s = new Simulation(settings({ volcanoes: 1 }));
+    // not every spot is lower than a new cone: take one at or below the plains
+    do s.volcanoes.erupt(); while (s.terrain.heightAt(...s.volcanoes.direction) > 0.2);
+    const [x, y, z] = s.volcanoes.direction;
+    // on the flank, since the centre is a crater
+    const flank = [x + 0.03, y + 0.03, z] as const;
+    const before = s.terrain.heightAt(...flank);
+    run(s, 460);
+    assert.ok(s.terrain.heightAt(...flank) > before + 0.05);
+    assert.ok(s.volcanoes.heat[s.terrain.cell] > 0.5);
+    assert.ok(s.volcanoes.ash > 0.9);
+    for (let k = 0; k < s.population; k++) {
+        const i = s.alive[k], r = Math.hypot(s.x[i], s.y[i], s.z[i]);
+        const ground = s.terrain.radius + Math.max(0, s.terrain.heightAt(s.x[i], s.y[i], s.z[i]));
+        assert.ok(Math.abs(r - ground) < 1e-3, 'everyone stands on the new ground');
+    }
+    s.terrain.heightAt(...flank);
+    const cell = s.terrain.cell;
+    run(s, 2800);
+    assert.ok(s.volcanoes.heat[cell] < 0.1, 'cooled');
+    assert.ok(s.terrain.capacity[cell] > 0.4, 'fertile');
 });

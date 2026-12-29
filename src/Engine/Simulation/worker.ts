@@ -19,6 +19,7 @@ let buffers: ArrayBuffer[] = [];
 
 let last = 0, owed = 0, lastSnapshot = 0, lastVegetation = 0;
 let dirty = true;
+let terrainVersion = 0;
 let rate = 0, rateTicks = 0, rateSince = 0;
 
 self.onmessage = (event: MessageEvent<ToWorker>) => {
@@ -26,6 +27,7 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
     if (message.type === 'start') {
         simulation = new Simulation(message.settings);
         writer = new SnapshotWriter(simulation);
+        terrainVersion = simulation.volcanoes.version;
         speed = message.speed;
         const bytes = simulation.capacity * 2 * STRIDE * 4;
         buffers = [new ArrayBuffer(bytes), new ArrayBuffer(bytes), new ArrayBuffer(bytes)];
@@ -73,14 +75,20 @@ function loop(): void {
         const buffer = buffers.pop()!;
         const { count, stats } = writer.write(new Float32Array(buffer), selected);
         post({
-            type: 'snapshot', buffer, count, stats, rate,
+            type: 'snapshot', buffer, count, stats, rate, volcano: s.volcanoes.state,
             sunAngle: s.sunAngle, selected: describe(s, selected),
         }, [buffer]);
     }
     if (done - lastVegetation > VEGETATION_MS) {
         lastVegetation = done;
         const vegetation = Uint8Array.from(s.vegetation, (v) => Math.min(255, v * 255));
-        post({ type: 'vegetation', vegetation }, [vegetation.buffer]);
+        const heat = Uint8Array.from(s.volcanoes.heat, (v) => v * 255);
+        post({ type: 'vegetation', vegetation, heat }, [vegetation.buffer, heat.buffer]);
+        if (s.volcanoes.version !== terrainVersion) {
+            terrainVersion = s.volcanoes.version;
+            const heights = s.terrain.heights.slice();
+            post({ type: 'heights', heights }, [heights.buffer]);
+        }
     }
     setTimeout(loop, owed >= 1 ? 0 : 4);
 }

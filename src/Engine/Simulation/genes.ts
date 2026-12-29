@@ -6,7 +6,7 @@ import { Random } from './random.ts';
  */
 export const GENES = [
     'size', 'speed', 'swimming', 'climbing', 'attack', 'armor', 'vision', 'photosynthesis',
-    'diet', 'lifespan', 'fertility',
+    'diet', 'lifespan', 'fertility', 'immunity',
     'aggression', 'fear', 'social', 'waterAffinity',
     'red', 'green', 'blue',
 ] as const;
@@ -51,6 +51,8 @@ export interface Traits {
     upkeep: number;
     /** How fast it can take in energy, from any source. */
     appetite: number;
+    /** 0 to 1, against catching a disease and against what it does. */
+    resistance: number;
     lifespan: number;
     litter: number;
     /** Share of adult size that offspring start with. */
@@ -84,6 +86,7 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
     const diet = g('diet');
     const slow = g('lifespan');
     const fertility = g('fertility');
+    const immunity = g('immunity');
 
     const radius = 0.045 + 0.08 * size;
     const mass = (radius / 0.085) ** 2;
@@ -109,7 +112,8 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
         meatGain: diet ** 1.7 * (1 - 0.95 * leaves),
         pace,
         upkeep: mass ** HEAT_LOSS * pace * (0.4 + 0.45 * speed + 0.3 * swimming + 0.3 * climbing + 0.4 * attack
-            + 0.35 * shell + 0.2 * eyes + 0.2 * leaves),
+            + 0.35 * shell + 0.2 * eyes + 0.2 * leaves + 0.35 * immunity),
+        resistance: immunity,
         appetite: mass ** 0.75 * pace,
         lifespan: 1800 + LONGEVITY * slow - 1000 * fertility,
         litter: 1 + Math.floor(fertility * 3.999),

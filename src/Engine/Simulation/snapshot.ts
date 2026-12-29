@@ -7,7 +7,7 @@ import type { Simulation } from './simulation.ts';
 export const STRIDE = 20;
 
 /** Bits of the state float. */
-export const StateBit = { WATER: 1, CORPSE: 2, SELECTED: 4, ASLEEP: 8, EFFECT: 16 } as const;
+export const StateBit = { WATER: 1, CORPSE: 2, SELECTED: 4, ASLEEP: 8, SICK: 16, EFFECT: 32 } as const;
 
 export interface Stats {
     tick: number;
@@ -20,6 +20,8 @@ export interface Stats {
     grazers: number;
     meatEaters: number;
     swimming: number;
+    sick: number;
+    eruptions: number;
 }
 
 export interface CritterInfo {
@@ -32,6 +34,7 @@ export interface CritterInfo {
     growth: number;
     generation: number;
     activity: number;
+    sick: boolean;
 }
 
 /**
@@ -55,7 +58,7 @@ export class SnapshotWriter {
     write(out: Float32Array, selected: number): { count: number; stats: Stats } {
         const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
         const { previous, phase, seen } = this;
-        let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0;
+        let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0;
         let o = 0;
 
         for (let k = 0; k < s.population; k++, o += STRIDE) {
@@ -85,7 +88,7 @@ export class SnapshotWriter {
             out[o + 11] = phase[i];
             out[o + 12] = genes[g + G.red]; out[o + 13] = genes[g + G.green]; out[o + 14] = genes[g + G.blue];
             out[o + 15] = (s.inWater[i] ? StateBit.WATER : 0) + (uid[i] === selected ? StateBit.SELECTED : 0)
-                + (s.activity[i] === 0 ? StateBit.ASLEEP : 0) + s.effect[i] * StateBit.EFFECT;
+                + (s.activity[i] === 0 ? StateBit.ASLEEP : 0) + (s.sick[i] > 0 ? StateBit.SICK : 0) + s.effect[i] * StateBit.EFFECT;
             out[o + 16] = traits.swim[i];
             out[o + 17] = traits.armor[i];
             out[o + 18] = genes[g + G.diet];
@@ -96,6 +99,7 @@ export class SnapshotWriter {
             else if (plants > meat) grazers++;
             else meatEaters++;
             swimming += s.inWater[i];
+            if (s.sick[i] > 0) sick++;
         }
 
         for (let k = 0; k < s.corpses; k++, o += STRIDE) {
@@ -116,7 +120,7 @@ export class SnapshotWriter {
             stats: {
                 tick: s.tick, population: s.population, corpses: s.corpses, births: s.births,
                 deaths: Object.fromEntries(CAUSES.map((name, c) => [name, s.deaths[c]])) as Stats['deaths'],
-                sunFeeders, grazers, meatEaters, swimming,
+                sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.volcanoes.eruptions,
             },
         };
     }
@@ -131,7 +135,7 @@ export function describe(s: Simulation, uid: number): CritterInfo | undefined {
         genes: Object.fromEntries(GENES.map((name, g) => [name, s.genes[i * GENE_COUNT + g]])) as CritterInfo['genes'],
         traits: Object.fromEntries(Object.entries(s.traits).map(([name, values]) => [name, values[i]])) as unknown as Traits,
         energy: s.energy[i], hp: s.hp[i], age: s.age[i], growth: s.growth[i],
-        generation: s.generation[i], activity: s.activity[i],
+        generation: s.generation[i], activity: s.activity[i], sick: s.sick[i] > 0,
     };
 }
 

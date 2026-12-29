@@ -10,6 +10,7 @@ varying float vCorpse;
 varying float vSelected;
 varying float vAsleep;
 varying float vEffect;
+varying float vSick;
 
 void main() {
     vec3 local = normalize(vLocal);
@@ -22,6 +23,12 @@ void main() {
         color = mix(color, vec3(0.08, 0.45, 0.06), leaf);
         // pale belly
         color = mix(color, color * 0.5 + 0.4, smoothstep(-0.35, -0.8, local.y));
+
+        // the sick turn pale and get purple spots
+        if (vSick > 0.5) {
+            float spots = sin(local.x * 11.0) * sin(local.y * 11.0 + 1.0) * sin(local.z * 11.0);
+            color = mix(mix(color, vec3(0.45, 0.5, 0.3), 0.5), vec3(0.35, 0.0, 0.3), smoothstep(0.25, 0.4, spots));
+        }
 
         if (local.z > 0.0) {
             vec2 face = local.xy;

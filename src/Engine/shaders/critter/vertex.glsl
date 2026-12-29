@@ -21,6 +21,7 @@ varying float vCorpse;
 varying float vSelected;
 varying float vAsleep;
 varying float vEffect;
+varying float vSick;
 
 float bit(float state, float value) {
     return mod(floor(state / value), 2.0);
@@ -32,7 +33,8 @@ void main() {
     vCorpse = bit(state, 2.0);
     vSelected = bit(state, 4.0);
     vAsleep = bit(state, 8.0);
-    vEffect = floor(state / 16.0);
+    vSick = bit(state, 16.0);
+    vEffect = floor(state / 32.0);
 
     vec3 ground = mix(aPrevious.xyz, aCurrent.xyz, uBlend);
     vec3 up = normalize(ground);

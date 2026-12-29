@@ -4,13 +4,30 @@ import { Grid } from './grid.ts';
 import { Random } from './random.ts';
 import { Terrain } from './terrain.ts';
 import type { TerrainSettings } from './terrain.ts';
+import { BURNING, Volcanoes } from './volcano.ts';
 
 export interface SimulationSettings extends TerrainSettings {
     organisms: number;
     /** Births stop at this population. */
     maxPopulation: number;
     gravity: number;
+    /** How often diseases break out. 0 turns them off. */
+    disease: number;
+    /** How often volcanoes erupt. 0 turns them off. */
+    volcanoes: number;
 }
+
+export const DEFAULT_SETTINGS: SimulationSettings = {
+    seed: 1,
+    organisms: 5000,
+    maxPopulation: 20000,
+    radius: 16,
+    water: 0.5,
+    mountains: 1,
+    gravity: 1,
+    disease: 1,
+    volcanoes: 1,
+};
 
 export const TICKS_PER_SECOND = 30;
 export const DAY_LENGTH = 3000;
@@ -36,6 +53,15 @@ const FEED_RATE = 2.2;
 const MEAT_PER_MASS = 60;
 const CORPSE_DECAY = 0.0012;
 
+// Disease. Strains fit the family they come from, so a species that takes over is an easy target.
+const CONTAGION_RANGE = 0.4;
+const CONTAGION = 0.12;        // chance per look at a sick relative
+const STRANGER_CONTAGION = 0.25; // relative to family
+const OUTBREAK = 1e-7;         // chance per look and per neighbour that a new disease starts
+const SICK_TICKS = 260;
+const SICK_DAMAGE = 0.2;
+const RECOVERED_TICKS = 1500;  // protected after getting well
+
 const KIN_DISTANCE_SQ = 0.16 ** 2;
 const ATTACK_COOLDOWN = 12;
 const ALARM_TICKS = 45;
@@ -43,8 +69,8 @@ const EFFECT_TICKS = 10;
 
 export const Activity = { REST: 0, WANDER: 1, GRAZE: 2, HUNT: 3, FEED: 4, FLEE: 5, FIGHT: 6 } as const;
 export const Effect = { NONE: 0, ATTACK: 1, HURT: 2, BIRTH: 3 } as const;
-export const CAUSES = ['hunger', 'age', 'killed', 'drowned', 'driedOut'] as const;
-const Cause = { HUNGER: 0, AGE: 1, KILLED: 2, DROWNED: 3, DRIED: 4 } as const;
+export const CAUSES = ['hunger', 'age', 'killed', 'drowned', 'driedOut', 'disease', 'volcano'] as const;
+const Cause = { HUNGER: 0, AGE: 1, KILLED: 2, DROWNED: 3, DRIED: 4, DISEASE: 5, VOLCANO: 6 } as const;
 
 type TraitArrays = Record<TraitName, Float32Array>;
 
@@ -59,6 +85,7 @@ export class Simulation {
     readonly terrain: Terrain;
     readonly capacity: number;
     readonly random: Random;
+    readonly volcanoes: Volcanoes;
 
     tick = 0;
     population = 0;
@@ -90,6 +117,8 @@ export class Simulation {
     /** Lifetime energy by source, three per critter: sun, plants, meat. */
     readonly eaten: Float32Array;
     readonly inWater: Uint8Array;
+    /** Above 0: ticks of illness left. Below 0: ticks of protection left. */
+    readonly sick: Int16Array;
     readonly activity: Uint8Array;
     readonly effect: Uint8Array;
     readonly generation: Int32Array;
@@ -150,6 +179,7 @@ export class Simulation {
         this.cooldown = f(); this.broodCooldown = f();
         this.eaten = f(3 * n);
         this.inWater = new Uint8Array(n);
+        this.sick = new Int16Array(n);
         this.activity = new Uint8Array(n);
         this.effect = new Uint8Array(n);
         this.effectTime = new Uint8Array(n);
@@ -170,6 +200,7 @@ export class Simulation {
         this.vegetation = capacity.map((c) => c * 0.7);
         this.cellEnergy = PLANT_ENERGY * 4 * Math.PI * settings.radius ** 2 / (6 * resolution ** 2);
 
+        this.volcanoes = new Volcanoes(this.terrain, new Random(settings.seed + 13), settings.volcanoes);
         this.populate();
     }
 
@@ -208,6 +239,7 @@ export class Simulation {
         this.broodCooldown[i] = 0;
         this.alarm[i] = this.kin[i] = this.effect[i] = this.effectTime[i] = 0;
         this.shade[i] = 0;
+        this.sick[i] = 0;
         this.throttle[i] = 0.4;
         this.activity[i] = Activity.WANDER;
         this.target[i] = this.mate[i] = -1;
@@ -249,6 +281,7 @@ export class Simulation {
         this.sunX = Math.cos(this.sunAngle);
         this.sunZ = Math.sin(this.sunAngle);
 
+        if (this.volcanoes.step(this.vegetation)) this.settle();
         this.regrow();
         this.decay();
 
@@ -269,12 +302,35 @@ export class Simulation {
         }
     }
 
+    /** Lifts everyone around an eruption onto the ground that has just risen under them. */
+    private settle(): void {
+        const { direction: [cx, cy, cz], reach } = this.volcanoes;
+        const cos = Math.cos(reach / this.terrain.radius);
+        const near = (id: number) => {
+            const x = this.x[id], y = this.y[id], z = this.z[id];
+            return x * cx + y * cy + z * cz > cos * Math.sqrt(x * x + y * y + z * z);
+        };
+        for (let k = 0; k < this.population; k++) {
+            const i = this.alive[k];
+            if (near(i)) this.place(i, this.x[i], this.y[i], this.z[i]);
+        }
+        for (let k = 0; k < this.corpses; k++) {
+            const id = this.dead[k];
+            if (!near(id)) continue;
+            const x = this.x[id], y = this.y[id], z = this.z[id];
+            const r = (this.terrain.radius + Math.max(0, this.terrain.heightAt(x, y, z))) / Math.sqrt(x * x + y * y + z * z);
+            this.x[id] = x * r; this.y[id] = y * r; this.z[id] = z * r;
+        }
+    }
+
     private regrow(): void {
+        const heat = this.volcanoes.heat;
         const { vegetation } = this, { capacity } = this.terrain;
         const slice = this.tick % VEG_SLICES;
-        const rate = REGROWTH * VEG_SLICES;
+        const rate = REGROWTH * VEG_SLICES * (1 - 0.4 * this.volcanoes.ash);
         for (let c = slice; c < vegetation.length; c += VEG_SLICES) {
             const v = vegetation[c], max = capacity[c];
+            if (heat[c] > 0.1) { vegetation[c] = 0; continue; }
             if (max < 0.01) { vegetation[c] = v * 0.9; continue; }
             // the constant lets bare ground seed itself again
             vegetation[c] = v + (v + 0.03) * rate * (1 - v / max);
@@ -322,12 +378,14 @@ export class Simulation {
         const fear = genes[gi + G.fear];
         const social = genes[gi + G.social];
         const red = genes[gi + G.red], green = genes[gi + G.green], blue = genes[gi + G.blue];
+        const healthy = this.sick[i] === 0;
         const myMenace = this.strength[i] = this.menace(i), myMeat = t.meatGain[i], mySwim = t.swim[i];
 
         let fleeX = 0, fleeY = 0, fleeZ = 0, danger = 0;
         let kinX = 0, kinY = 0, kinZ = 0, kin = 0;
         let pushX = 0, pushY = 0, pushZ = 0;
         let shade = 0;
+        let crowd = 0, exposure = 0;
         let best = -1, bestScore = 0;
         let mate = -1, mateSq = 0.4 * 0.4;
         let budget = MAX_NEIGHBOURS;
@@ -370,7 +428,12 @@ export class Simulation {
                     if (d < SHADE_RANGE) shade += (SHADE_RANGE - d) * (0.02 + t.photoGain[j]) * 2 * other * other / (other + size);
 
                     const dr = genes[gj + G.red] - red, dg = genes[gj + G.green] - green, db = genes[gj + G.blue] - blue;
-                    if (dr * dr + dg * dg + db * db < KIN_DISTANCE_SQ) {
+                    const related = dr * dr + dg * dg + db * db < KIN_DISTANCE_SQ;
+                    if (healthy && d < CONTAGION_RANGE) {
+                        crowd++;
+                        if (this.sick[j] > 0) exposure += related ? 1 : STRANGER_CONTAGION;
+                    }
+                    if (related) {
                         kin++;
                         kinX += dx; kinY += dy; kinZ += dz;
                         if (dSq < mateSq && growth[j] >= 0.95) { mateSq = dSq; mate = j; }
@@ -416,6 +479,10 @@ export class Simulation {
         this.kin[i] = kin;
         this.shade[i] = shade;
         this.mate[i] = mate;
+        if (healthy && crowd > 0) {
+            const risk = (exposure * CONTAGION + crowd * crowd * OUTBREAK * this.settings.disease) * (1 - 0.9 * t.resistance[i]);
+            if (random.next() < risk) this.sick[i] = SICK_TICKS;
+        }
 
         const r = Math.sqrt(px * px + py * py + pz * pz);
         const ux = px / r, uy = py / r, uz = pz / r;
@@ -459,6 +526,7 @@ export class Simulation {
             const dx = hx * f + sx * l, dy = hy * f + sy * l, dz = hz * f + sz * l;
             const h = terrain.heightAt(px + dx * reach, py + dy * reach, pz + dz * reach);
             let value = appetite * this.vegetation[terrain.cell];
+            if (this.volcanoes.heat[terrain.cell] > BURNING) value -= 8;
             if (h > 0) {
                 const slope = (h - Math.max(0, here)) / reach;
                 if (slope > maxSlope * 0.8) value -= 2.5;
@@ -518,6 +586,14 @@ export class Simulation {
         return light > 0 ? light : 0;
     }
 
+    /** Share of sunlight that gets through volcanic ash. */
+    private sky(i: number): number {
+        const { ash, direction: [cx, cy, cz] } = this.volcanoes;
+        if (ash < 0.02) return 1;
+        const near = (this.x[i] * cx + this.y[i] * cy + this.z[i] * cz) / this.terrain.radius;
+        return near < 0.2 ? 1 : 1 - 0.85 * ash * Math.min(1, (near - 0.2) * 2.5);
+    }
+
     /** One tick of a critter's life. Returns the cause of death, or -1. */
     private live(i: number): number {
         const t = this.traits, { energy, hp, growth } = this;
@@ -535,7 +611,7 @@ export class Simulation {
         if (e < maxEnergy) {
             if (t.photoGain[i] > 0.02) {
                 const r = this.terrain.radius;
-                const sun = PHOTO_INCOME * t.photoGain[i] * appetite * this.light(this.x[i], this.z[i], r) / (1 + SHADE * this.shade[i]);
+                const sun = PHOTO_INCOME * t.photoGain[i] * appetite * this.light(this.x[i], this.z[i], r) * this.sky(i) / (1 + SHADE * this.shade[i]);
                 this.eaten[i * 3] += sun;
                 e += sun;
             }
@@ -553,6 +629,19 @@ export class Simulation {
         if (this.cooldown[i] > 0) this.cooldown[i] -= pace;
         if (this.target[i] >= 0) e = this.engage(i, e, appetite);
         e -= this.move(i, body);
+
+        if (this.sick[i] !== 0) {
+            if (this.sick[i] < 0) this.sick[i]++;
+            else {
+                hp[i] -= SICK_DAMAGE * (1 - 0.8 * t.resistance[i]);
+                if (hp[i] <= 0) { energy[i] = e; return Cause.DISEASE; }
+                if (--this.sick[i] === 0) this.sick[i] = -RECOVERED_TICKS;
+            }
+        }
+        if (this.volcanoes.heat[this.cell[i]] > BURNING) {
+            hp[i] -= 2;
+            if (hp[i] <= 0) { energy[i] = e; return Cause.VOLCANO; }
+        }
 
         // the wrong element kills, the faster the worse the body fits it
         if (this.height[i] < -0.1) {
@@ -575,7 +664,7 @@ export class Simulation {
             if (hp[i] <= 0) { energy[i] = 0; return Cause.HUNGER; }
         } else {
             const full = t.maxHp[i] * growth[i];
-            if (hp[i] < full && e > maxEnergy * 0.2) { hp[i] = Math.min(full, hp[i] + 0.05 * pace); e -= 0.03 * pace; }
+            if (hp[i] < full && e > maxEnergy * 0.2 && this.sick[i] <= 0) { hp[i] = Math.min(full, hp[i] + 0.05 * pace); e -= 0.03 * pace; }
             if (growth[i] < 1) {
                 if (e > maxEnergy * 0.15) {
                     const grown = Math.min(1 - growth[i], 0.0015 * pace);

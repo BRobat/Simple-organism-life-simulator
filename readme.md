@@ -32,6 +32,7 @@ The page only draws the snapshots it receives.
 | `terrain.ts` | procedural heightmap on a cube-sphere, sea level, how fertile each cell is |
 | `genes.ts` | the genes, their trade-offs (`express`) and inheritance |
 | `simulation.ts` | behaviour, interactions, energy, births and deaths. The balance constants are at the top |
+| `volcano.ts` | eruptions: they change the heightmap, spread lava and ash, and leave fertile soil |
 | `grid.ts` | neighbour search |
 | `snapshot.ts` | packs the state for the GPU, picking, info about one critter |
 | `worker.ts`, `protocol.ts` | the loop, and the messages between worker and page |
@@ -46,6 +47,8 @@ animation in `shaders/critter/vertex.glsl`.
 - `diet` goes from plants to meat, and being in between is worse than the average of both.
 - `size` wins fights and light, but needs more food. Tiny bodies lose heat, so they get less out of what they eat.
 - `lifespan` slows everything down: eating, moving, growing, the next brood. `fertility` gives more but smaller offspring and a shorter life.
+- `immunity` protects from disease but has to be fed all the time.
+- Living close together is safer from hunters, and is how diseases spread. They pass between relatives four times as easily as between strangers.
 - Everything built costs upkeep.
 
 The balance only shows over a long run. `npm run evolve` simulates a full hour (108,000 ticks) and prints who lives off

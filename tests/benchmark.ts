@@ -1,8 +1,8 @@
 // npm run bench: how long a tick takes at different population sizes
-import { Simulation, TICKS_PER_SECOND } from '../src/Engine/Simulation/simulation.ts';
+import { DEFAULT_SETTINGS, Simulation, TICKS_PER_SECOND } from '../src/Engine/Simulation/simulation.ts';
 
 for (const [organisms, radius] of [[2000, 12], [5000, 16], [10000, 22], [20000, 30]]) {
-    const s = new Simulation({ seed: 4, organisms, maxPopulation: organisms, radius, water: 0.5, mountains: 1, gravity: 1 });
+    const s = new Simulation({ ...DEFAULT_SETTINGS, seed: 4, organisms, maxPopulation: organisms, radius });
     for (let t = 0; t < 100; t++) s.step();
     const start = performance.now(), ticks = 200;
     for (let t = 0; t < ticks; t++) s.step();

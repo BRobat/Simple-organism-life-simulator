@@ -32,6 +32,8 @@ const SETTINGS = [
     { key: 'water', label: 'water', min: 0, max: 100, step: 5, scale: 100, unit: '%' },
     { key: 'mountains', label: 'mountains', min: 0, max: 2, step: 0.1 },
     { key: 'gravity', label: 'gravity factor', min: 0.3, max: 2, step: 0.1 },
+    { key: 'disease', label: 'disease', min: 0, max: 5, step: 0.5 },
+    { key: 'volcanoes', label: 'volcanoes', min: 0, max: 5, step: 0.5 },
 ]
 
 const inputs = {}
@@ -126,6 +128,8 @@ const worldRows = () => {
         row('plant eaters', stats.grazers),
         row('meat eaters', stats.meatEaters),
         row('in water', stats.swimming),
+        row('sick', stats.sick),
+        row('volcano', engine.world.volcano?.erupting ? 'erupting!' : stats.eruptions ? `${stats.eruptions} so far` : 'quiet'),
         row('born', stats.births),
         ...(deaths.length ? [title('Deaths')] : []),
         ...deaths.map(([cause, count]) => row(readable(cause), count)),
@@ -139,7 +143,7 @@ const critterRows = () => {
     const name = generateName(genes.red, genes.green, genes.blue)
     return [
         title(name.charAt(0).toUpperCase() + name.slice(1)),
-        row('is', ACTIVITIES[critter.activity]),
+        row('is', ACTIVITIES[critter.activity] + (critter.sick ? ', sick' : '')),
         row('health', `${Math.round(critter.hp)} / ${Math.round(traits.maxHp * critter.growth)}`),
         row('energy', `${Math.round(critter.energy)} / ${Math.round(traits.maxEnergy)}`),
         row('age', `${Math.round(critter.age / traits.lifespan * 100)}%`),

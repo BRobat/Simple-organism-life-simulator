@@ -74,21 +74,20 @@ export class Terrain implements TerrainData {
         // Slope is relief * frequency / radius: growing both with sqrt(radius) gives large planets
         // more continents while keeping their slopes just as hard to climb.
         const scale = Math.sqrt(settings.radius / 12);
-        const relief = 0.75 * scale * settings.mountains;
+        const relief = scale * settings.mountains;
         const d = [0, 0, 0];
 
+        // First the outline of the continents: broad shapes, with detail only where it makes a coastline.
         for (let face = 0, i = 0; face < 6; face++) {
             for (let b = 0; b <= n; b++) {
                 for (let a = 0; a <= n; a++, i++) {
                     faceDirection(face, 2 * a / n - 1, 2 * b / n - 1, d);
                     const x = d[0] * scale, y = d[1] * scale, z = d[2] * scale;
-                    // bend the coordinates first, which turns round blobs into coastlines
-                    const wx = x + 0.25 * noise.fbm(x * 1.7 + 31, y * 1.7, z * 1.7, 3);
-                    const wy = y + 0.25 * noise.fbm(x * 1.7, y * 1.7 + 47, z * 1.7, 3);
-                    const wz = z + 0.25 * noise.fbm(x * 1.7, y * 1.7, z * 1.7 + 73, 3);
-                    const continent = noise.fbm(wx * 1.4, wy * 1.4, wz * 1.4, 5);
-                    const ranges = smoothstep(-0.05, 0.45, continent + 0.35 * noise.at(wx * 2 + 90, wy * 2, wz * 2));
-                    heights[i] = relief * (continent * 1.1 + 1.35 * ranges * noise.ridged(wx * 1.9, wy * 1.9, wz * 1.9, 4));
+                    // bend the coordinates first, which turns round blobs into gulfs and peninsulas
+                    const wx = x + 0.22 * noise.fbm(x * 1.5 + 31, y * 1.5, z * 1.5, 3);
+                    const wy = y + 0.22 * noise.fbm(x * 1.5, y * 1.5 + 47, z * 1.5, 3);
+                    const wz = z + 0.22 * noise.fbm(x * 1.5, y * 1.5, z * 1.5 + 73, 3);
+                    heights[i] = noise.at(wx * 0.85, wy * 0.85, wz * 0.85) + 0.22 * noise.fbm(wx * 2.4 + 60, wy * 2.4, wz * 2.4, 4);
                 }
             }
         }
@@ -96,12 +95,29 @@ export class Terrain implements TerrainData {
         // Put sea level at the requested quantile, so the water setting means what it says on every seed.
         const sorted = heights.slice().sort();
         const water = Math.min(1, Math.max(0, settings.water));
-        const sea = water === 0 ? sorted[0] - 0.05 : sorted[Math.min(sorted.length - 1, Math.floor(water * sorted.length))];
-        for (let i = 0; i < heights.length; i++) {
-            heights[i] -= sea;
-            // the sea bed keeps getting deeper more slowly than the land gets higher
-            if (heights[i] < 0) heights[i] *= 0.8;
-            if (heights[i] > this.maxHeight) this.maxHeight = heights[i];
+        const sea = water === 0 ? sorted[0] - 0.01 : water === 1 ? sorted[sorted.length - 1] + 0.35
+            : sorted[Math.floor(water * sorted.length)];
+
+        // Then the relief. Most land is plains and low hills; mountains stand in ranges away from the coast.
+        for (let face = 0, i = 0; face < 6; face++) {
+            for (let b = 0; b <= n; b++) {
+                for (let a = 0; a <= n; a++, i++) {
+                    faceDirection(face, 2 * a / n - 1, 2 * b / n - 1, d);
+                    const x = d[0] * scale, y = d[1] * scale, z = d[2] * scale;
+                    const inland = heights[i] - sea;
+                    if (inland < 0) {
+                        // a wide shelf of shallows, then the drop to the deep sea
+                        heights[i] = -scale * (0.9 * -inland * 0.6 + 0.75 * smoothstep(0.12, 0.6, -inland));
+                        continue;
+                    }
+                    const plains = 0.1 * smoothstep(0, 0.12, inland) + 0.1 * inland;
+                    const hills = 0.1 * (1 + noise.fbm(x * 3 + 20, y * 3, z * 3, 3)) * smoothstep(0.02, 0.2, inland);
+                    const range = smoothstep(0.12, 0.5, noise.fbm(x * 1.6 + 90, y * 1.6, z * 1.6, 3)) * smoothstep(0.02, 0.22, inland);
+                    const peaks = 1.35 * range * (0.25 + noise.ridged(x * 2.2, y * 2.2, z * 2.2, 4));
+                    heights[i] = inland * 0.05 + relief * (plains + hills + peaks);
+                    if (heights[i] > this.maxHeight) this.maxHeight = heights[i];
+                }
+            }
         }
 
         for (let face = 0, i = 0; face < 6; face++) {
