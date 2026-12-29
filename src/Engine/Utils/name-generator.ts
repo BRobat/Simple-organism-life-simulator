@@ -1,28 +1,8 @@
-import * as THREE from 'three'
+const SYLLABLES = ["ki", "cić", "mu", "buć", "mi", "na", "fi", "fka", "u", "la", "kaw", "ka", "psi", "czka"]
 
-
-
-export class NameGenerator {
-
-    static nameArray = [
-        "ki",
-        "cić",
-        "mu",
-        "buć",
-        "mi",
-        "na",
-        "fi",
-        "fka",
-        "u",
-        "la",
-        "kaw",
-        "ka",
-        "psi",
-        "czka"
-
-    ]
-
-    static generateName(nameVector: THREE.Vector3): string {
-        return this.nameArray[Math.floor(nameVector.x * this.nameArray.length)] + this.nameArray[Math.floor(nameVector.y * this.nameArray.length)] + this.nameArray[Math.floor(nameVector.z * this.nameArray.length)];  
-    }
+/** Relatives share a color, and so they share a name too. */
+export function generateName(red: number, green: number, blue: number): string {
+    return [red, green, blue]
+        .map((value) => SYLLABLES[Math.min(SYLLABLES.length - 1, Math.floor(value * SYLLABLES.length))])
+        .join('')
 }

@@ -3,16 +3,46 @@
 you can check it here: https://bartrobat.com/sols
 
 ## Setup
-Download [Node.js](https://nodejs.org/en/download/).
+Download [Node.js](https://nodejs.org/en/download/) (22 or newer to run the tests).
 Run this followed commands:
 
 ``` bash
 # Install dependencies (only the first time)
 npm install
 
-# Run the local server at localhost:8080
+# Run the local server at localhost:5173
 npm run dev
 
 # Build for production in the dist/ directory
 npm run build
+
+# Check types, run the tests, measure tick times
+npm run typecheck
+npm test
+npm run bench
 ```
+
+## How it works
+
+The simulation (`src/Engine/Simulation`) runs in a Web Worker and knows nothing about rendering, so it also runs in Node.
+The page only draws the snapshots it receives.
+
+| File | What is in it |
+| --- | --- |
+| `terrain.ts` | procedural heightmap on a cube-sphere, sea level, how fertile each cell is |
+| `genes.ts` | the genes, their trade-offs (`express`) and inheritance |
+| `simulation.ts` | behaviour, interactions, energy, births and deaths. The balance constants are at the top |
+| `grid.ts` | neighbour search |
+| `snapshot.ts` | packs the state for the GPU, picking, info about one critter |
+| `worker.ts`, `protocol.ts` | the loop, and the messages between worker and page |
+
+Critters are one instanced draw call (`World/critters.ts`). They walk continuously; the hopping is only an
+animation in `shaders/critter/vertex.glsl`.
+
+### Trade-offs
+
+- `speed`, `swimming`, `climbing`, `attack`, `armor`, `vision` and `photosynthesis` share one body budget.
+- Some work directly against each other: fins ruin climbing and walking, armor is slow, sinks and shades leaves, leaves slow you down.
+- `diet` goes from plants to meat, and being in between is worse than the average of both.
+- `lifespan` slows everything down: eating, growing, moving on to the next brood. `fertility` gives more but smaller offspring and a shorter life.
+- Everything built costs upkeep.

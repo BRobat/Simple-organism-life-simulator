@@ -1,0 +1,86 @@
+import type { FromWorker, ToWorker } from './protocol.ts';
+import { Simulation, TICKS_PER_SECOND } from './simulation.ts';
+import { STRIDE, SnapshotWriter, describe, pick } from './snapshot.ts';
+
+/** Longest stretch of ticks before the worker looks at its messages again. */
+const MAX_SLICE_MS = 30;
+const SNAPSHOT_MS = 1000 / 30;
+const VEGETATION_MS = 500;
+
+const post = (message: FromWorker, transfer: Transferable[] = []) =>
+    (self as unknown as Worker).postMessage(message, transfer);
+
+let simulation: Simulation | undefined;
+let writer: SnapshotWriter;
+let speed = 1;
+let selected = 0;
+/** Buffers not in use by the renderer. When there are none it is behind, and snapshots are skipped. */
+let buffers: ArrayBuffer[] = [];
+
+let last = 0, owed = 0, lastSnapshot = 0, lastVegetation = 0;
+let dirty = true;
+let rate = 0, rateTicks = 0, rateSince = 0;
+
+self.onmessage = (event: MessageEvent<ToWorker>) => {
+    const message = event.data;
+    if (message.type === 'start') {
+        simulation = new Simulation(message.settings);
+        writer = new SnapshotWriter(simulation);
+        speed = message.speed;
+        const bytes = simulation.capacity * 2 * STRIDE * 4;
+        buffers = [new ArrayBuffer(bytes), new ArrayBuffer(bytes), new ArrayBuffer(bytes)];
+        const { radius, resolution, heights, capacity } = simulation.terrain;
+        post({ type: 'terrain', terrain: { radius, resolution, heights, capacity }, capacity: simulation.capacity });
+        last = rateSince = performance.now();
+        loop();
+    } else if (message.type === 'speed') {
+        speed = message.speed;
+    } else if (message.type === 'recycle') {
+        buffers.push(message.buffer);
+    } else if (simulation) {
+        selected = pick(simulation, message.origin, message.direction);
+        dirty = true;
+    }
+};
+
+function loop(): void {
+    const s = simulation!;
+    const now = performance.now();
+    owed += (now - last) / 1000 * TICKS_PER_SECOND * speed;
+    last = now;
+
+    while (owed >= 1) {
+        s.step();
+        owed--;
+        rateTicks++;
+        dirty = true;
+        if (performance.now() - now > MAX_SLICE_MS) {
+            // too much to simulate in real time: slow down instead of falling further behind
+            owed = Math.min(owed, 1);
+            break;
+        }
+    }
+
+    const done = performance.now();
+    if (done - rateSince > 1000) {
+        rate = rateTicks * 1000 / (done - rateSince);
+        rateTicks = 0;
+        rateSince = done;
+    }
+    if (dirty && buffers.length > 0 && done - lastSnapshot > SNAPSHOT_MS - 4) {
+        lastSnapshot = done;
+        dirty = false;
+        const buffer = buffers.pop()!;
+        const { count, stats } = writer.write(new Float32Array(buffer), selected);
+        post({
+            type: 'snapshot', buffer, count, stats, rate,
+            sunAngle: s.sunAngle, selected: describe(s, selected),
+        }, [buffer]);
+    }
+    if (done - lastVegetation > VEGETATION_MS) {
+        lastVegetation = done;
+        const vegetation = Uint8Array.from(s.vegetation, (v) => Math.min(255, v * 255));
+        post({ type: 'vegetation', vegetation }, [vegetation.buffer]);
+    }
+    setTimeout(loop, owed >= 1 ? 0 : 4);
+}

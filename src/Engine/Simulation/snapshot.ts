@@ -1,0 +1,159 @@
+import { G, GENE_COUNT, GENES } from './genes.ts';
+import type { GeneName, Traits } from './genes.ts';
+import { CAUSES } from './simulation.ts';
+import type { Simulation } from './simulation.ts';
+
+/** Floats per rendered body. The layout matches the attributes in World/critters.ts. */
+export const STRIDE = 20;
+
+/** Bits of the state float. */
+export const StateBit = { WATER: 1, CORPSE: 2, SELECTED: 4, ASLEEP: 8, EFFECT: 16 } as const;
+
+export interface Stats {
+    tick: number;
+    population: number;
+    corpses: number;
+    births: number;
+    deaths: Record<typeof CAUSES[number], number>;
+    /** Head count by main food source. */
+    sunFeeders: number;
+    grazers: number;
+    meatEaters: number;
+    swimming: number;
+}
+
+export interface CritterInfo {
+    uid: number;
+    genes: Record<GeneName, number>;
+    traits: Traits;
+    energy: number;
+    hp: number;
+    age: number;
+    growth: number;
+    generation: number;
+    activity: number;
+}
+
+/**
+ * Packs what the renderer needs into one flat buffer. Every record has the previous and the current position,
+ * so the GPU can interpolate and motion stays smooth whatever the tick rate is.
+ */
+export class SnapshotWriter {
+    private readonly simulation: Simulation;
+    private readonly previous: Float32Array;
+    private readonly phase: Float32Array;
+    private readonly seen: Int32Array;
+
+    constructor(simulation: Simulation) {
+        this.simulation = simulation;
+        this.previous = new Float32Array(simulation.capacity * 3);
+        this.phase = new Float32Array(simulation.capacity);
+        this.seen = new Int32Array(simulation.capacity);
+    }
+
+    /** Fills `out` and returns the number of records and the totals. */
+    write(out: Float32Array, selected: number): { count: number; stats: Stats } {
+        const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
+        const { previous, phase, seen } = this;
+        let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0;
+        let o = 0;
+
+        for (let k = 0; k < s.population; k++, o += STRIDE) {
+            const i = s.alive[k], p = i * 3, g = i * GENE_COUNT;
+            if (seen[i] !== uid[i]) {
+                seen[i] = uid[i];
+                previous[p] = x[i]; previous[p + 1] = y[i]; previous[p + 2] = z[i];
+                phase[i] = uid[i] % 7;
+            }
+            const radius = traits.radius[i] * s.growth[i];
+            const dx = x[i] - previous[p], dy = y[i] - previous[p + 1], dz = z[i] - previous[p + 2];
+            const moved = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            // One hop per half turn. When it stops moving it still finishes the hop, to not hang in the air.
+            // The cap keeps hops readable when the simulation runs faster than the screen.
+            const rest = Math.PI - phase[i] % Math.PI;
+            const advance = moved > 0.0015 ? Math.min(0.9, moved / radius * 0.75) : rest < Math.PI - 0.01 ? Math.min(0.35, rest) : 0;
+
+            out[o] = previous[p]; out[o + 1] = previous[p + 1]; out[o + 2] = previous[p + 2];
+            phase[i] += advance;
+            if (phase[i] > 200 * Math.PI) phase[i] -= 200 * Math.PI;
+            out[o + 3] = advance;
+            out[o + 4] = previous[p] = x[i];
+            out[o + 5] = previous[p + 1] = y[i];
+            out[o + 6] = previous[p + 2] = z[i];
+            out[o + 7] = radius;
+            out[o + 8] = s.hx[i]; out[o + 9] = s.hy[i]; out[o + 10] = s.hz[i];
+            out[o + 11] = phase[i];
+            out[o + 12] = genes[g + G.red]; out[o + 13] = genes[g + G.green]; out[o + 14] = genes[g + G.blue];
+            out[o + 15] = (s.inWater[i] ? StateBit.WATER : 0) + (uid[i] === selected ? StateBit.SELECTED : 0)
+                + (s.activity[i] === 0 ? StateBit.ASLEEP : 0) + s.effect[i] * StateBit.EFFECT;
+            out[o + 16] = traits.swim[i];
+            out[o + 17] = traits.armor[i];
+            out[o + 18] = genes[g + G.diet];
+            out[o + 19] = traits.photoGain[i];
+
+            const sun = traits.photoGain[i], plants = traits.plantGain[i], meat = traits.meatGain[i];
+            if (sun > plants && sun > meat) sunFeeders++;
+            else if (plants > meat) grazers++;
+            else meatEaters++;
+            swimming += s.inWater[i];
+        }
+
+        for (let k = 0; k < s.corpses; k++, o += STRIDE) {
+            const id = s.dead[k], c = id - capacity;
+            out[o] = out[o + 4] = x[id];
+            out[o + 1] = out[o + 5] = y[id];
+            out[o + 2] = out[o + 6] = z[id];
+            out[o + 3] = 0;
+            out[o + 7] = s.corpseRadius[c];
+            out[o + 8] = 0; out[o + 9] = 1; out[o + 10] = 0; out[o + 11] = 0;
+            out[o + 12] = s.corpseColor[c * 3]; out[o + 13] = s.corpseColor[c * 3 + 1]; out[o + 14] = s.corpseColor[c * 3 + 2];
+            out[o + 15] = StateBit.CORPSE;
+            out[o + 16] = out[o + 17] = out[o + 18] = out[o + 19] = 0;
+        }
+
+        return {
+            count: s.population + s.corpses,
+            stats: {
+                tick: s.tick, population: s.population, corpses: s.corpses, births: s.births,
+                deaths: Object.fromEntries(CAUSES.map((name, c) => [name, s.deaths[c]])) as Stats['deaths'],
+                sunFeeders, grazers, meatEaters, swimming,
+            },
+        };
+    }
+}
+
+/** Everything about one living critter, or undefined when it has died. */
+export function describe(s: Simulation, uid: number): CritterInfo | undefined {
+    const i = s.uid.subarray(0, s.capacity).indexOf(uid);
+    if (uid <= 0 || i < 0) return undefined;
+    return {
+        uid,
+        genes: Object.fromEntries(GENES.map((name, g) => [name, s.genes[i * GENE_COUNT + g]])) as CritterInfo['genes'],
+        traits: Object.fromEntries(Object.entries(s.traits).map(([name, values]) => [name, values[i]])) as unknown as Traits,
+        energy: s.energy[i], hp: s.hp[i], age: s.age[i], growth: s.growth[i],
+        generation: s.generation[i], activity: s.activity[i],
+    };
+}
+
+export type Vec3 = [number, number, number];
+
+/** Uid of the first living critter a ray meets, or 0. The direction must have length 1. */
+export function pick(s: Simulation, origin: Vec3, direction: Vec3): number {
+    const [ox, oy, oz] = origin, [dx, dy, dz] = direction;
+    // whatever is behind the planet cannot be clicked
+    const r = s.terrain.radius * 0.99;
+    const b = ox * dx + oy * dy + oz * dz;
+    const disc = b * b - (ox * ox + oy * oy + oz * oz - r * r);
+    let nearest = disc > 0 ? -b - Math.sqrt(disc) : Infinity;
+    let found = 0;
+    for (let k = 0; k < s.population; k++) {
+        const i = s.alive[k];
+        const px = s.x[i] - ox, py = s.y[i] - oy, pz = s.z[i] - oz;
+        const along = px * dx + py * dy + pz * dz;
+        if (along < 0 || along > nearest) continue;
+        // generous, since they are small and on the move
+        const reach = s.traits.radius[i] * s.growth[i] * 2;
+        if (px * px + py * py + pz * pz - along * along < reach * reach) { nearest = along; found = s.uid[i]; }
+    }
+    return found;
+}

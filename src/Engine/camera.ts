@@ -35,6 +35,13 @@ export default class Camera {
         return controls;
     }
 
+    /** Moves back far enough to see a planet of this radius. */
+    frame(radius: number) {
+        this.controls.minDistance = radius * 1.25
+        this.controls.maxDistance = radius * 8
+        this.instance.position.set(radius * 3.2, radius * 0.8, 0)
+    }
+
     resize() {
         this.instance.aspect = this.sizes.width / this.sizes.height
         this.instance.updateProjectionMatrix()

@@ -12,7 +12,7 @@
     <canvas class="webgl"></canvas>
     <div id="basicInfo" class="main-box">
         <div class="top-bar">
-            <button id="closeInfoAction" class="btn">X</button> version 0.2.2
+            <button id="closeInfoAction" class="btn">X</button> version 0.3.0
         </div>
         <div class="scrollable-content">
             <h2>
@@ -25,34 +25,40 @@
                 What you’re looking at:
             </h2>
             <p>
-                There is a planet that serves as the basic ground for the whole simulation. A sun that provides light. There are rocks that act as a blockade. And of course, little
-                colorful creatures trying to do their best at living. Critters also have some colored meshes that indicates an action. Red is when critter is attacking, purple when it's defending and green when reproducing.
+                There is a planet with procedurally generated continents, mountains and seas. A sun that provides light,
+                so plants grow (algae too, in the shallows). And of course, little colorful creatures trying to do their
+                best at living. Color shows who is related to whom. Fins mean a swimmer, spikes mean armor, a green back means it feeds on sunlight, and a frown
+                with fangs means it eats meat. A red flash is an attack, a white one is getting hurt and a green one is
+                giving birth.
             </p>
             <h2>
                 Simulation rules:
             </h2>
             <p>
-                Every simulation has some set of rules. Let it
-                be
-                gravity (which acts more or less the same in this simulation and real life) or the fact that every
+                Energy comes from sunlight, plants or meat, and every critter has to pay for the body it carries. With enough
+                energy it has offspring that copy its genes with small mutations, mixed with those of a relative if one is
+                near. That's how evolution works. When a critter dies its body stays as food for a while. Every
                 critter
                 life
-                will eventually come to an end (the difference being that they don’t pay taxes). Also they don’t eat,
-                but
-                regenerate energy in sunlight and when they die they leave a “disc” which enables creatures from other
-                species to
-                reproduce. During reproduction the disc copies attributes from a "parent" and slightly modifies them. That's how evolution works. They also move by jumping and have cute little faces. Critters act according to their
-                environment
-                but
-                how is up to them. 
+                will eventually come to an end (the difference being that they don’t pay taxes).
+            </p>
+            <p>
+                There is no perfect critter. Body genes share one budget, so being great at something means being bad at
+                something else. Fins are useless for climbing, armor is slow and sinks, leaves
+                slow you down, and big bodies need a lot of food. Bad swimmers drown, and good ones dry out on
+                land.
+            </p>
+            <p>
+                Critters see each other and decide: hunt, run, fight back, join a pack, stay with the herd or keep their
+                distance. How is up to their genes.
             </p>
             <h2>
                 What you can do:
             </h2>
             <p>
-                Not much really… for now. You can move the view around. Toggle automatic view. Reset the simulation to tinker with some basic properties of a simulation and
-                click on
-                the critters to check their stats.
+                Move the view around, or let it orbit. Speed the time up. Restart with a different planet: the same seed
+                and settings always give the same world. Click on
+                the critters to check their stats and genes.
             </p>
             <h2>
                 Story behind:
@@ -77,20 +83,6 @@
                 months
                 later.
             </p>
-            <h2>
-
-            </h2>
-            <p>
-
-
-            </p>
-            <h2>
-
-            </h2>
-            <p>
-
-
-            </p>
         </div>
     </div>
     <div id="restartBox" class="main-box">
@@ -98,27 +90,7 @@
             <button id="closeRestartAction" class="btn">X</button>
         </div>
         <div class="scrollable-content ">
-            <div class="inputs-box">
-                <label>number of organisms:</label>
-                <input type="range" id="noOrganismsInput" min="0" max="2000" step="10" value="300">
-                <label id="noOrganismsValue">300</label>
-            </div>
-            <div class="inputs-box">
-                <label>number of rocks:</label>
-                <input type="range" id="noRocksInput" min="0" max="1000" step="10" value="200">
-                <label id="noRocksValue">200</label>
-            </div>
-            <div class="inputs-box">
-                <label>size of planet:</label>
-                <input type="range" id="planetSizeInput" min="0" max="10" step="0.1" value="2">
-                <label id="planetSizeValue">2</label>
-            </div>
-            <div class="inputs-box">
-                <label>gravity factor:</label>
-                <input type="range" id="gravityInput" min="0.1" max="2" step="0.1" value="1">
-                <label id="gravityValue">1</label>
-            </div>
-            
+            <div id="settings"></div>
         </div>
         <div class="top-bar">
             <button id="restartAction" class="btn">Restart simulation</button>
@@ -130,7 +102,13 @@
             <button id="showRestartBox" class="btn">Restart simulation</button>
         </div>
         
-        <div id="dudeInfo"></div>
+        <div class="speed-box">
+            <label for="speedInput">speed:</label>
+            <input type="range" id="speedInput" min="0" max="8" step="0.5" value="1">
+            <span id="speedValue">1x</span>
+        </div>
+        <div id="worldInfo"></div>
+        <div id="critterInfo"></div>
     </div>
     <script type="module" src="./script.js"></script>
 </body>
