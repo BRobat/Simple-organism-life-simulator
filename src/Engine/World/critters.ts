@@ -1,33 +1,42 @@
 import * as THREE from 'three'
 import { STRIDE } from '../Simulation/snapshot.ts'
+import { FAR, NEAR, createCritterGeometry } from './critter-geometry.ts'
 import vertexShader from '../shaders/critter/vertex.glsl'
 import fragmentShader from '../shaders/critter/fragment.glsl'
 
-const ATTRIBUTES = ['aPrevious', 'aCurrent', 'aHeading', 'aColor', 'aTraits']
+const ATTRIBUTES = ['aPrevious', 'aCurrent', 'aHeading', 'aColor', 'aTraits', 'aBody', 'aLook']
 
-/** Draws every critter and corpse with a single instanced draw call. */
-export default class Critters {
-    mesh: THREE.Mesh
+/** The detailed model is used where a critter's radius covers more than this share of its distance. */
+const DETAIL_SIZE = 1 / 110
+/** Most detailed critters at once, so that zooming into a crowd stays fast. */
+const MAX_DETAILED = 1500
+
+interface Level {
     geometry: THREE.InstancedBufferGeometry
-    material: THREE.ShaderMaterial
-    /** Instance data is copied into this buffer, so that snapshot buffers go straight back to the worker. */
     data: THREE.InstancedInterleavedBuffer
+    capacity: number
+    mesh: THREE.Mesh
+}
+
+/** Draws every critter and corpse with two instanced draw calls: a detailed model near by, a simple one far away. */
+export default class Critters {
+    material: THREE.ShaderMaterial
+    /** Latest snapshot. Kept, because what is near changes with the camera even when the simulation is paused. */
+    private records: Float32Array
+    private count = 0
+    private near: Level
+    private far: Level
+    private stale = true
+    private sortedFrom = new THREE.Vector3()
 
     private snapshotAt = 0
     private interval = 33
 
     constructor(scene: THREE.Scene, capacity: number, gravity: number) {
-        this.geometry = this.createGeometry()
-        this.data = new THREE.InstancedInterleavedBuffer(new Float32Array(capacity * 2 * STRIDE), STRIDE)
-        this.data.setUsage(THREE.StreamDrawUsage)
-        ATTRIBUTES.forEach((name, i) => {
-            this.geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(this.data, 4, i * 4))
-        })
-        this.geometry.instanceCount = 0
-
+        this.records = new Float32Array(capacity * 2 * STRIDE)
         this.material = new THREE.ShaderMaterial({
             vertexShader, fragmentShader,
-            side: THREE.DoubleSide, // fins are flat
+            side: THREE.DoubleSide, // fins and leaves are flat
             uniforms: {
                 uBlend: { value: 1 },
                 uTime: { value: 0 },
@@ -35,9 +44,19 @@ export default class Critters {
                 uSunDirection: { value: new THREE.Vector3(1, 0, 0) },
             },
         })
-        this.mesh = new THREE.Mesh(this.geometry, this.material)
-        this.mesh.frustumCulled = false // the geometry's own bounds say nothing about the instances
-        scene.add(this.mesh)
+        this.near = this.createLevel(scene, createCritterGeometry(NEAR), Math.min(MAX_DETAILED, capacity * 2))
+        this.far = this.createLevel(scene, createCritterGeometry(FAR), capacity * 2)
+    }
+
+    private createLevel(scene: THREE.Scene, geometry: THREE.InstancedBufferGeometry, capacity: number): Level {
+        const data = new THREE.InstancedInterleavedBuffer(new Float32Array(capacity * STRIDE), STRIDE)
+        data.setUsage(THREE.StreamDrawUsage)
+        ATTRIBUTES.forEach((name, i) => geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(data, 4, i * 4)))
+        geometry.instanceCount = 0
+        const mesh = new THREE.Mesh(geometry, this.material)
+        mesh.frustumCulled = false // the geometry's own bounds say nothing about the instances
+        scene.add(mesh)
+        return { geometry, data, capacity, mesh }
     }
 
     setSnapshot(records: Float32Array, count: number): void {
@@ -46,62 +65,54 @@ export default class Critters {
         if (this.snapshotAt > 0) this.interval += (Math.min(200, now - this.snapshotAt) - this.interval) * 0.1
         this.snapshotAt = now
 
-        const used = count * STRIDE
-        ;(this.data.array as Float32Array).set(records.subarray(0, used))
-        this.data.clearUpdateRanges()
-        this.data.addUpdateRange(0, used)
-        this.data.needsUpdate = true
-        this.geometry.instanceCount = count
+        this.records.set(records.subarray(0, count * STRIDE))
+        this.count = count
+        this.stale = true
     }
 
-    update(sunDirection: THREE.Vector3): void {
+    /** Sorts everyone into near, far and out of sight. */
+    private sort(camera: THREE.Vector3): void {
+        const { records, near, far } = this
+        const nearData = near.data.array as Float32Array, farData = far.data.array as Float32Array
+        let nearCount = 0, farCount = 0
+        for (let k = 0, o = 0; k < this.count; k++, o += STRIDE) {
+            const x = records[o + 4], y = records[o + 5], z = records[o + 6]
+            const dx = camera.x - x, dy = camera.y - y, dz = camera.z - z
+            const distanceSq = dx * dx + dy * dy + dz * dz
+            // behind the horizon, with a margin for those who stand on mountains
+            const facing = x * dx + y * dy + z * dz
+            if (facing < 0 && facing * facing > 0.12 * distanceSq * (x * x + y * y + z * z)) continue
+
+            const size = records[o + 7]
+            const close = size * size > distanceSq * DETAIL_SIZE * DETAIL_SIZE && nearCount < near.capacity
+            const out = close ? nearData : farData
+            let to = (close ? nearCount++ : farCount++) * STRIDE
+            for (let i = o; i < o + STRIDE; i++) out[to++] = records[i]
+        }
+        for (const [level, count] of [[near, nearCount], [far, farCount]] as const) {
+            level.geometry.instanceCount = count
+            level.mesh.visible = count > 0
+            level.data.clearUpdateRanges()
+            level.data.addUpdateRange(0, count * STRIDE)
+            level.data.needsUpdate = true
+        }
+        this.sortedFrom.copy(camera)
+        this.stale = false
+    }
+
+    update(sunDirection: THREE.Vector3, camera: THREE.Vector3): void {
         const now = performance.now()
         this.material.uniforms.uBlend.value = Math.min(1, (now - this.snapshotAt) / this.interval)
         this.material.uniforms.uTime.value = now / 1000 % 1000
         this.material.uniforms.uSunDirection.value.copy(sunDirection)
+        if (this.stale || this.sortedFrom.distanceToSquared(camera) > 0.04) this.sort(camera)
     }
 
     dispose(): void {
-        this.mesh.removeFromParent()
-        this.geometry.dispose()
+        for (const { mesh, geometry } of [this.near, this.far]) {
+            mesh.removeFromParent()
+            geometry.dispose()
+        }
         this.material.dispose()
-    }
-
-    /** A low-poly ball looking along +z, with a tail and two side fins. */
-    private createGeometry(): THREE.InstancedBufferGeometry {
-        const body = new THREE.IcosahedronGeometry(1, 1)
-        const corners = new THREE.IcosahedronGeometry(1, 0).getAttribute('position')
-        const vertices = Array.from(body.getAttribute('position').array)
-        const normals = Array.from(body.getAttribute('normal').array)
-        const count = vertices.length / 3
-        const spikes = Array.from({ length: count }, (_, v) => {
-            // the face stays smooth
-            if (vertices[v * 3 + 2] > 0.55) return 0
-            for (let c = 0; c < corners.count; c++) {
-                if (Math.hypot(vertices[v * 3] - corners.getX(c), vertices[v * 3 + 1] - corners.getY(c), vertices[v * 3 + 2] - corners.getZ(c)) < 0.01) return 1
-            }
-            return 0
-        })
-        const parts = new Array(count).fill(0)
-
-        const fins = [
-            [[0, 0, -0.85], [0, 0.75, -1.75], [0, -0.55, -1.75]],
-            [[0.8, 0, 0.25], [1.6, -0.15, -0.45], [0.75, 0, -0.45]],
-            [[-0.8, 0, 0.25], [-0.75, 0, -0.45], [-1.6, -0.15, -0.45]],
-        ]
-        fins.forEach((fin, f) => fin.forEach((vertex) => {
-            vertices.push(...vertex)
-            normals.push(...(f === 0 ? [1, 0, 0] : [0, 1, 0]))
-            spikes.push(0)
-            parts.push(1)
-        }))
-        body.dispose()
-
-        const geometry = new THREE.InstancedBufferGeometry()
-        geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
-        geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
-        geometry.setAttribute('aSpike', new THREE.Float32BufferAttribute(spikes, 1))
-        geometry.setAttribute('aPart', new THREE.Float32BufferAttribute(parts, 1))
-        return geometry
     }
 }

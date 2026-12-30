@@ -5,67 +5,76 @@ varying vec3 vWorld;
 varying vec3 vLocal;
 varying vec3 vColor;
 varying vec4 vTraits;
+varying vec3 vGaze;
+varying float vLid;
 varying float vPart;
 varying float vCorpse;
 varying float vSelected;
-varying float vAsleep;
 varying float vEffect;
 varying float vSick;
+varying float vPattern;
 
 void main() {
-    vec3 local = normalize(vLocal);
-    vec3 color = vColor;
+    int part = int(vPart + 0.5);
+    float armor = vTraits.y;
     float diet = vTraits.z;
 
-    if (vPart < 0.5 && vCorpse < 0.5) {
-        // leaves on the back of those who live off the sun
-        float leaf = smoothstep(0.15, 0.5, vTraits.w) * smoothstep(0.35, 0.6, local.y + 0.12 * sin(local.x * 14.0) * sin(local.z * 14.0));
-        color = mix(color, vec3(0.08, 0.45, 0.06), leaf);
-        // pale belly
-        color = mix(color, color * 0.5 + 0.4, smoothstep(-0.35, -0.8, local.y));
+    // One flat color from the genes, a pale belly and a darker shade for the rest. Nothing else.
+    vec3 skin = pow(vColor, vec3(1.7));
+    skin = mix(vec3(dot(skin, vec3(0.33))), skin, 0.8) * 0.62 + 0.03;
+    vec3 dark = skin * 0.45;
+    vec3 color = skin;
 
-        // the sick turn pale and get purple spots
-        if (vSick > 0.5) {
-            float spots = sin(local.x * 11.0) * sin(local.y * 11.0 + 1.0) * sin(local.z * 11.0);
-            color = mix(mix(color, vec3(0.45, 0.5, 0.3), 0.5), vec3(0.35, 0.0, 0.3), smoothstep(0.25, 0.4, spots));
-        }
-
-        if (local.z > 0.0) {
-            vec2 face = local.xy;
-            vec2 eye = vec2(abs(face.x) - 0.34, face.y - 0.18);
-            // meat eaters frown
-            float brow = eye.y - 0.13 + diet * 0.28 * (0.16 - eye.x) * 2.0;
-            float open = vAsleep > 0.5 ? smoothstep(0.05, 0.02, abs(eye.y)) : step(brow, 0.0);
-            float white = step(length(eye), 0.2) * open;
-            float pupil = step(length(eye - vec2(-0.04, 0.0)), 0.1) * open;
-            color = mix(color, vec3(vAsleep > 0.5 ? 0.03 : 0.95), white);
-            color = mix(color, vec3(0.02), pupil);
-
-            // a smile that turns into a wide mouth with fangs
-            vec2 mouth = vec2(face.x, face.y + 0.3 - face.x * face.x * mix(0.9, -0.4, diet));
-            float lips = step(abs(mouth.x), 0.26) * step(abs(mouth.y), 0.035 + 0.06 * diet);
-            float fang = step(0.55, diet) * step(abs(abs(mouth.x) - 0.14), 0.045) * step(-0.03, mouth.y);
-            color = mix(color, mix(vec3(0.05, 0.01, 0.01), vec3(0.95), fang), lips);
-        }
+    if (part == 0) {
+        color = mix(color, dark, smoothstep(0.3, 0.32, armor) * smoothstep(0.24, 0.26, vLocal.y));
+        color = mix(color, mix(skin, vec3(0.8), 0.45), smoothstep(-0.38, -0.4, vLocal.y));
+    } else if (part == 2) {
+        // plain dark eyes with a glint, and amber ones for the hunters
+        vec3 eye = normalize(vLocal);
+        color = mix(vec3(0.012), vec3(0.8, 0.42, 0.02), step(0.55, diet) * step(0.3, acos(clamp(dot(eye, vGaze), -1.0, 1.0))));
+        color = mix(color, vec3(0.9), step(0.93, dot(eye, normalize(vGaze + vec3(0.25, 0.55, 0.0)))));
+        color = mix(color, dark, step(1.0 - 2.0 * vLid, eye.y));
+    } else if (part == 4 || part == 9) {
+        color = vec3(0.72, 0.68, 0.58);
+    } else if (part == 8) {
+        color = vec3(0.07, 0.3, 0.04);
+    } else if (part == 3 || part == 5 || part == 7) {
+        color = mix(skin, dark, 0.4);
     }
-    if (vPart > 0.5) color *= 0.75;
-    if (vCorpse > 0.5) color = mix(vec3(dot(color, vec3(0.33))), color, 0.35) * 0.35;
+
+    // the sick are pale, with purple spots
+    if (vSick > 0.5 && part != 2) {
+        color = mix(color, vec3(0.42, 0.45, 0.3), 0.55);
+        vec3 spot = sin(vLocal * 7.0 + vPattern * 40.0);
+        color = mix(color, vec3(0.28, 0.02, 0.22), step(0.32, spot.x * spot.y * spot.z));
+    }
+    if (vCorpse > 0.5) color = mix(vec3(dot(color, vec3(0.33))), color, 0.3) * 0.5;
 
     vec3 normal = normalize(vNormal);
     vec3 view = normalize(cameraPosition - vWorld);
-    float day = smoothstep(-0.15, 0.25, dot(normalize(vWorld), uSunDirection));
-    float sun = max(0.0, dot(normal, uSunDirection)) * day;
-    vec3 light = vec3(0.95, 0.92, 0.85) * sun + vec3(0.12, 0.15, 0.2) + 0.18 * max(0.0, dot(normal, view));
-    color *= light;
+    // fins and leaves are lit from both sides
+    if (part == 7 || part == 8) normal = dot(normal, view) < 0.0 ? -normal : normal;
+
+    vec3 up = normalize(vWorld);
+    float day = smoothstep(-0.15, 0.25, dot(up, uSunDirection));
+    // light bleeds a little around soft bodies, and through thin leaves
+    float wrap = part == 7 || part == 8 ? 0.6 : 0.25;
+    float sun = max(0.0, (dot(normal, uSunDirection) + wrap) / (1.0 + wrap)) * day;
+    float sky = 0.5 + 0.5 * dot(normal, up);
+    vec3 light = vec3(1.4, 1.27, 1.06) * sun + mix(vec3(0.1, 0.08, 0.06), vec3(0.2, 0.26, 0.36), sky) * (0.45 + 0.55 * day)
+        + 0.16 * max(0.0, dot(normal, view));
+    vec3 lit = color * light;
+    float rim = pow(1.0 - max(0.0, dot(normal, view)), 3.0);
+    lit += skin * rim * 0.25 * (0.3 + 0.7 * day) * (1.0 - vCorpse);
 
     // what just happened to it: attacked someone, got hurt, gave birth
-    if (vEffect > 2.5) color += vec3(0.05, 0.5, 0.1);
-    else if (vEffect > 1.5) color += vec3(0.6, 0.55, 0.5);
-    else if (vEffect > 0.5) color += vec3(0.55, 0.02, 0.02);
+    if (vEffect > 2.5) lit += vec3(0.02, 0.3, 0.06) * (0.4 + rim);
+    else if (vEffect > 1.5) lit += vec3(0.5, 0.42, 0.38) * (0.4 + rim);
+    else if (vEffect > 0.5) lit += vec3(0.4, 0.01, 0.01) * (0.4 + rim);
 
-    if (vSelected > 0.5) color += vec3(0.0, 1.0, 0.4) * (0.15 + pow(1.0 - max(0.0, dot(normal, view)), 1.5));
+    if (vSelected > 0.5) lit += vec3(0.0, 1.0, 0.4) * (0.08 + rim);
 
-    gl_FragColor = vec4(color, 1.0);
+    gl_FragColor = vec4(lit, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
 }

@@ -37,7 +37,7 @@ export default class Camera {
 
     /** Moves back far enough to see a planet of this radius. */
     frame(radius: number) {
-        this.controls.minDistance = radius * 1.25
+        this.controls.minDistance = radius * 1.17
         this.controls.maxDistance = radius * 8
         this.instance.position.set(radius * 3.2, radius * 0.8, 0)
     }

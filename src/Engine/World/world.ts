@@ -110,7 +110,7 @@ export default class World {
         this.sun.update(this.sunDirection)
         this.planet?.update(this.sunDirection, this.volcano)
         this.plume?.update(performance.now() / 1000, Math.min(0.1, delta / 1000), this.volcano)
-        this.critters?.update(this.sunDirection)
+        this.critters?.update(this.sunDirection, camera.position)
     }
 
     destroy(): void {

@@ -1,10 +1,11 @@
 import { G, GENE_COUNT, GENES } from './genes.ts';
 import type { GeneName, Traits } from './genes.ts';
+import { BODY_SHAPE, writeBody } from './body.ts';
 import { CAUSES } from './simulation.ts';
 import type { Simulation } from './simulation.ts';
 
 /** Floats per rendered body. The layout matches the attributes in World/critters.ts. */
-export const STRIDE = 20;
+export const STRIDE = 28;
 
 /** Bits of the state float. */
 export const StateBit = { WATER: 1, CORPSE: 2, SELECTED: 4, ASLEEP: 8, SICK: 16, EFFECT: 32 } as const;
@@ -89,10 +90,8 @@ export class SnapshotWriter {
             out[o + 12] = genes[g + G.red]; out[o + 13] = genes[g + G.green]; out[o + 14] = genes[g + G.blue];
             out[o + 15] = (s.inWater[i] ? StateBit.WATER : 0) + (uid[i] === selected ? StateBit.SELECTED : 0)
                 + (s.activity[i] === 0 ? StateBit.ASLEEP : 0) + (s.sick[i] > 0 ? StateBit.SICK : 0) + s.effect[i] * StateBit.EFFECT;
-            out[o + 16] = traits.swim[i];
-            out[o + 17] = traits.armor[i];
-            out[o + 18] = genes[g + G.diet];
-            out[o + 19] = traits.photoGain[i];
+            writeBody(s, i, out, o + 16);
+            out[o + 27] = s.activity[i];
 
             const sun = s.eaten[p], plants = s.eaten[p + 1], meat = s.eaten[p + 2];
             if (sun > plants && sun > meat) sunFeeders++;
@@ -109,10 +108,13 @@ export class SnapshotWriter {
             out[o + 2] = out[o + 6] = z[id];
             out[o + 3] = 0;
             out[o + 7] = s.corpseRadius[c];
-            out[o + 8] = 0; out[o + 9] = 1; out[o + 10] = 0; out[o + 11] = 0;
+            // lies in a direction of its own
+            const angle = s.uid[id] * 2.4;
+            out[o + 8] = Math.cos(angle); out[o + 9] = Math.sin(angle); out[o + 10] = Math.sin(angle * 1.7); out[o + 11] = 0;
             out[o + 12] = s.corpseColor[c * 3]; out[o + 13] = s.corpseColor[c * 3 + 1]; out[o + 14] = s.corpseColor[c * 3 + 2];
             out[o + 15] = StateBit.CORPSE;
-            out[o + 16] = out[o + 17] = out[o + 18] = out[o + 19] = 0;
+            out.set(s.corpseBody.subarray(c * BODY_SHAPE, (c + 1) * BODY_SHAPE), o + 16);
+            out[o + 27] = 0;
         }
 
         return {

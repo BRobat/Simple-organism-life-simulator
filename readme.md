@@ -37,8 +37,9 @@ The page only draws the snapshots it receives.
 | `snapshot.ts` | packs the state for the GPU, picking, info about one critter |
 | `worker.ts`, `protocol.ts` | the loop, and the messages between worker and page |
 
-Critters are one instanced draw call (`World/critters.ts`). They walk continuously; the hopping is only an
-animation in `shaders/critter/vertex.glsl`.
+Critters are two instanced draw calls (`World/critters.ts`): a detailed model near the camera and a simple one far away.
+Both contain every body part a critter can have (`World/critter-geometry.ts`), and `shaders/critter/vertex.glsl` shapes and
+poses them from the traits (`Simulation/body.ts`). They walk continuously; the hopping is only an animation there.
 
 ### Trade-offs
 
