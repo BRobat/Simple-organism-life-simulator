@@ -183,21 +183,20 @@ test('disease spreads in a crowd, kills, and immunity helps', () => {
 test('without disease and volcanoes nobody dies of them', () => {
     const s = run(new Simulation(settings({ disease: 0, volcanoes: 0 })), 1500);
     assert.equal(s.deaths[5] + s.deaths[6], 0);
-    assert.equal(s.volcanoes.eruptions, 0);
+    assert.equal(s.disasters.eruptions, 0);
 });
 
 test('a volcano raises the ground, burns it, darkens the sky and leaves it fertile', () => {
     const s = new Simulation(settings({ volcanoes: 1 }));
-    // not every spot is lower than a new cone: take one at or below the plains
-    do s.volcanoes.erupt(); while (s.terrain.heightAt(...s.volcanoes.direction) > 0.2);
-    const [x, y, z] = s.volcanoes.direction;
+    const [x, y, z] = lowland(s);
+    s.disasters.erupt([x, y, z]);
     // on the flank, since the centre is a crater
     const flank = [x + 0.03, y + 0.03, z] as const;
     const before = s.terrain.heightAt(...flank);
     run(s, 460);
     assert.ok(s.terrain.heightAt(...flank) > before + 0.05);
-    assert.ok(s.volcanoes.heat[s.terrain.cell] > 0.5);
-    assert.ok(s.volcanoes.ash > 0.9);
+    assert.ok(s.disasters.heat[s.terrain.cell] > 0.5);
+    assert.ok(s.disasters.ash > 0.9);
     for (let k = 0; k < s.population; k++) {
         const i = s.alive[k], r = Math.hypot(s.x[i], s.y[i], s.z[i]);
         const ground = s.terrain.radius + Math.max(0, s.terrain.heightAt(s.x[i], s.y[i], s.z[i]));
@@ -206,6 +205,85 @@ test('a volcano raises the ground, burns it, darkens the sky and leaves it ferti
     s.terrain.heightAt(...flank);
     const cell = s.terrain.cell;
     run(s, 2800);
-    assert.ok(s.volcanoes.heat[cell] < 0.1, 'cooled');
+    assert.ok(s.disasters.heat[cell] < 0.1, 'cooled');
     assert.ok(s.terrain.capacity[cell] > 0.4, 'fertile');
+});
+
+/** Direction of a spot on low land. */
+function lowland({ terrain }: Simulation): [number, number, number] {
+    const d = terrain.vertexDirections;
+    const v = terrain.heights.findIndex((h) => h > 0.02 && h < 0.2);
+    const length = Math.hypot(d[v * 3], d[v * 3 + 1], d[v * 3 + 2]);
+    return [d[v * 3] / length, d[v * 3 + 1] / length, d[v * 3 + 2] / length];
+}
+
+const allOnGround = (s: Simulation) => {
+    for (let k = 0; k < s.population; k++) {
+        const i = s.alive[k];
+        const ground = s.terrain.radius + Math.max(0, s.terrain.heightAt(s.x[i], s.y[i], s.z[i]));
+        assert.ok(Math.abs(Math.hypot(s.x[i], s.y[i], s.z[i]) - ground) < 1e-3, 'stands on the ground');
+    }
+};
+
+test('a meteorite digs a crater with a rim and kills everyone in it', () => {
+    const s = new Simulation(settings({ volcanoes: 0, disease: 0, organisms: 2000, maxPopulation: 2000 }));
+    const at = lowland(s), size = 1.5, before = s.terrain.heights.slice();
+    s.disasters.strike(at, size);
+    run(s, 74);
+    assert.deepEqual(s.terrain.heights, before, 'nothing happens before it lands');
+    run(s, 1);
+    let deepest = 0, rim = 0, inside = 0;
+    s.terrain.verticesNear(at, size * 1.9, (v, distance) => {
+        const change = s.terrain.heights[v] - before[v];
+        if (distance < size * 0.3) deepest = Math.min(deepest, change);
+        else if (distance > size) rim = Math.max(rim, change);
+    });
+    for (let k = 0; k < s.population; k++) {
+        const i = s.alive[k], r = Math.hypot(s.x[i], s.y[i], s.z[i]);
+        const cos = (s.x[i] * at[0] + s.y[i] * at[1] + s.z[i] * at[2]) / r;
+        if (Math.acos(Math.min(1, cos)) * s.terrain.radius < size * 0.8) inside++;
+    }
+    assert.ok(deepest < -0.4 && rim > 0.1, JSON.stringify({ deepest, rim }));
+    assert.equal(inside, 0);
+    assert.ok(s.deaths[7] > 0);
+    assert.equal(s.disasters.impacts, 1);
+    allOnGround(s);
+});
+
+test('brushes raise, lower, level and smooth the ground without cracks between cube faces', () => {
+    const s = new Simulation(settings({ volcanoes: 0 }));
+    const { terrain } = s;
+    // on an edge of the cube, where two faces share their vertices
+    const edge: [number, number, number] = [Math.SQRT1_2, Math.SQRT1_2, 0], size = 1.5;
+    const widestGap = () => {
+        const shared = new Map<string, number>(), d = terrain.vertexDirections;
+        let widest = 0;
+        for (let v = 0; v < terrain.heights.length; v++) {
+            const key = [0, 1, 2].map((k) => Math.round(d[v * 3 + k] * 1e4) + 0).join();
+            widest = Math.max(widest, Math.abs((shared.get(key) ?? terrain.heights[v]) - terrain.heights[v]));
+            shared.set(key, terrain.heights[v]);
+        }
+        return widest;
+    };
+    const gap = widestGap();
+    const start = terrain.heightAt(...edge);
+    for (let k = 0; k < 20; k++) s.sculpt('raise', edge, size, 0.05);
+    assert.ok(terrain.heightAt(...edge) > start + 0.3);
+    allOnGround(s);
+    for (let k = 0; k < 60; k++) s.sculpt('level', edge, size, 0.5, 0.3);
+    assert.ok(Math.abs(terrain.heightAt(...edge) - 0.3) < 0.02);
+    for (let k = 0; k < 100; k++) s.sculpt('lower', edge, size, 0.05);
+    assert.ok(terrain.heightAt(...edge) >= terrain.floor - 1e-6 && terrain.heightAt(...edge) < -0.5);
+
+    const roughness = () => {
+        let sum = 0;
+        terrain.verticesNear(edge, size, (v) => { sum += Math.abs(terrain.heights[v] - terrain.heights[v + 1]); });
+        return sum;
+    };
+    const rough = roughness();
+    for (let k = 0; k < 40; k++) s.sculpt('smooth', edge, size, 0.8);
+    assert.ok(roughness() < rough);
+    allOnGround(s);
+
+    assert.ok(widestGap() <= gap + 1e-3, `cracks between faces: ${widestGap()}, was ${gap}`);
 });

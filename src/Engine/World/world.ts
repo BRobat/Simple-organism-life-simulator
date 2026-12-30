@@ -2,14 +2,15 @@ import * as THREE from 'three'
 import Engine from '../engine.ts'
 import Planet from './planet.ts'
 import Critters from './critters.ts'
-import Plume from './plume.ts'
+import DisasterEffects from './disasters.ts'
 import LightSource from './light.ts'
 import Sun from './sun.ts'
 import type { FromWorker, ToWorker } from '../Simulation/protocol.ts'
 import { DEFAULT_SETTINGS } from '../Simulation/simulation.ts'
 import type { SimulationSettings } from '../Simulation/simulation.ts'
 import type { CritterInfo, Stats } from '../Simulation/snapshot.ts'
-import type { VolcanoState } from '../Simulation/volcano.ts'
+import type { DisasterState } from '../Simulation/disasters.ts'
+import type { Brush } from '../Simulation/terrain.ts'
 
 /** The visible world. All the life happens in the worker; this only shows its latest snapshot. */
 export default class World {
@@ -19,8 +20,8 @@ export default class World {
     sun: Sun
     planet?: Planet
     critters?: Critters
-    plume?: Plume
-    volcano?: VolcanoState
+    effects?: DisasterEffects
+    disasters: DisasterState[] = []
 
     settings: SimulationSettings = DEFAULT_SETTINGS
     speed = 1
@@ -65,7 +66,7 @@ export default class World {
         if (message.type === 'terrain') {
             this.planet = new Planet(this.scene, message.terrain)
             this.critters = new Critters(this.scene, message.capacity, this.settings.gravity)
-            this.plume = new Plume(this.scene, message.terrain.radius)
+            this.effects = new DisasterEffects(this.scene, this.planet.map)
         } else if (message.type === 'vegetation') {
             this.planet?.setCover(message.vegetation, message.heat)
         } else if (message.type === 'heights') {
@@ -73,7 +74,7 @@ export default class World {
         } else {
             this.critters?.setSnapshot(new Float32Array(message.buffer), message.count)
             this.stats = message.stats
-            this.volcano = message.volcano
+            this.disasters = message.disasters
             this.rate = message.rate
             this.selected = message.selected
             this.sunDirection.set(Math.cos(message.sunAngle), 0, Math.sin(message.sunAngle))
@@ -88,6 +89,15 @@ export default class World {
 
     select(ray: THREE.Ray): void {
         this.send({ type: 'pick', origin: ray.origin.toArray(), direction: ray.direction.toArray() })
+    }
+
+    /** `at` is a direction of length 1. */
+    disaster(kind: DisasterState['kind'], at: THREE.Vector3, size: number): void {
+        this.send({ type: 'disaster', kind, at: at.toArray(), size })
+    }
+
+    sculpt(brush: Brush, at: THREE.Vector3, size: number, amount: number, target: number): void {
+        this.send({ type: 'sculpt', brush, at: at.toArray(), size, amount, target })
     }
 
     toggleOrbit(): void {
@@ -108,8 +118,8 @@ export default class World {
         }
         this.light.update(this.sunDirection, camera.position)
         this.sun.update(this.sunDirection)
-        this.planet?.update(this.sunDirection, this.volcano)
-        this.plume?.update(performance.now() / 1000, Math.min(0.1, delta / 1000), this.volcano)
+        this.planet?.update(this.sunDirection, this.disasters)
+        this.effects?.update(performance.now() / 1000, Math.min(0.1, delta / 1000), this.disasters)
         this.critters?.update(this.sunDirection, camera.position)
     }
 
@@ -117,7 +127,8 @@ export default class World {
         this.worker?.terminate()
         this.planet?.dispose()
         this.critters?.dispose()
-        this.plume?.dispose()
-        this.planet = this.critters = this.plume = this.volcano = this.worker = undefined
+        this.effects?.dispose()
+        this.planet = this.critters = this.effects = this.worker = undefined
+        this.disasters = []
     }
 }

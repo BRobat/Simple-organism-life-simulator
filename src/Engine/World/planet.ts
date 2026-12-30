@@ -1,7 +1,7 @@
 import * as THREE from 'three'
-import { faceDirection } from '../Simulation/terrain.ts'
+import { Heightmap, faceDirection } from '../Simulation/terrain.ts'
 import type { TerrainData } from '../Simulation/terrain.ts'
-import type { VolcanoState } from '../Simulation/volcano.ts'
+import type { DisasterState } from '../Simulation/disasters.ts'
 
 import atmosphereVertexShader from '../shaders/atmosphere/vertex.glsl'
 import atmosphereFragmentShader from '../shaders/atmosphere/fragment.glsl'
@@ -12,20 +12,23 @@ const ROCK = new THREE.Color('#6d6a68')
 const SNOW = new THREE.Color('#f2f6fa')
 const ABYSS = new THREE.Color('#0c1c30')
 
+/** Ash clouds drawn at once. */
+const CLOUDS = 4
+
 const clamp = THREE.MathUtils.clamp
 const smoothstep = THREE.MathUtils.smoothstep
 
 /** Terrain, sea and atmosphere, built from the simulation's heightmap. */
 export default class Planet {
     group = new THREE.Group()
-    private terrain: TerrainData
+    readonly map: Heightmap
     private geometry: THREE.BufferGeometry
     private resolution: number
-    private ash = { value: new THREE.Vector4(0, 1, 0, 0) }
+    private ash = { value: Array.from({ length: CLOUDS }, () => new THREE.Vector4(0, 1, 0, 0)) }
     private atmosphereMaterial: THREE.ShaderMaterial
 
     constructor(scene: THREE.Scene, terrain: TerrainData) {
-        this.terrain = terrain
+        this.map = new Heightmap(terrain)
         this.resolution = terrain.resolution
         this.geometry = this.createGeometry(terrain)
         this.group.add(new THREE.Mesh(this.geometry, this.createGroundMaterial()))
@@ -85,7 +88,7 @@ export default class Planet {
 
     /** Position and ground color of one vertex, from the heights around it. */
     private shapeVertex(geometry: THREE.BufferGeometry, face: number, a: number, b: number, v: number): void {
-        const { heights, radius, resolution: n } = this.terrain, side = n + 1
+        const { heights, radius, resolution: n } = this.map, side = n + 1
         const direction = [0, 0, 0], color = new THREE.Color()
         faceDirection(face, 2 * a / n - 1, 2 * b / n - 1, direction)
         const h = heights[v], r = radius + h
@@ -107,15 +110,45 @@ export default class Planet {
 
     /** Applies a changed heightmap. Only touches what has moved. */
     setHeights(heights: Float32Array): void {
-        const n = this.resolution, old = this.terrain.heights
-        this.terrain = { ...this.terrain, heights }
+        const n = this.resolution, old = this.map.heights
+        this.map.heights = heights
+        let first = heights.length, last = -1
         for (let v = 0; v < heights.length; v++) {
             if (heights[v] === old[v]) continue
+            if (v < first) first = v
+            last = v
             const side = n + 1, inFace = v % (side * side)
             this.shapeVertex(this.geometry, Math.floor(v / (side * side)), inFace % side, Math.floor(inFace / side), v)
         }
-        this.geometry.getAttribute('position').needsUpdate = true
-        this.geometry.getAttribute('color').needsUpdate = true
+        if (last < 0) return
+        for (const name of ['position', 'color']) {
+            const attribute = this.geometry.getAttribute(name) as THREE.BufferAttribute
+            attribute.addUpdateRange(first * 3, (last - first + 1) * 3)
+            attribute.needsUpdate = true
+        }
+    }
+
+    /** Direction, of length 1, to where a ray meets the ground or the sea. */
+    hit(ray: THREE.Ray): THREE.Vector3 | undefined {
+        const { map } = this, point = new THREE.Vector3()
+        const above = (t: number) => {
+            ray.at(t, point)
+            return point.length() - map.radius - Math.max(0, map.heightAt(point.x, point.y, point.z))
+        }
+        // walk along the ray, and close in once it has gone under
+        const middle = -ray.origin.dot(ray.direction)
+        const step = map.radius / 150
+        for (let t = Math.max(0, middle - map.radius * 1.5); t < middle + map.radius * 0.5; t += step) {
+            if (above(t) > 0) continue
+            let high = t - step, low = t
+            for (let i = 0; i < 8; i++) {
+                const half = (high + low) / 2
+                if (above(half) > 0) high = half
+                else low = half
+            }
+            return point.normalize()
+        }
+        return undefined
     }
 
     private createGroundMaterial(): THREE.Material {
@@ -124,14 +157,16 @@ export default class Planet {
         material.onBeforeCompile = (shader) => {
             shader.uniforms.uAsh = this.ash
             shader.vertexShader = shader.vertexShader
-                .replace('void main() {', 'attribute float aVegetation;\nattribute float aHeat;\nvarying float vHeat;\nuniform vec4 uAsh;\nvoid main() {')
+                .replace('void main() {', `attribute float aVegetation;\nattribute float aHeat;\nvarying float vHeat;\nuniform vec4 uAsh[${CLOUDS}];\nvoid main() {`)
                 .replace('#include <color_vertex>', `#include <color_vertex>
                     vec3 plants = mix(vec3(0.16, 0.3, 0.05), vec3(0.03, 0.17, 0.03), aVegetation);
                     vColor.rgb = mix(vColor.rgb, plants, smoothstep(0.03, 0.55, aVegetation));
                     // fresh lava leaves black rock, and ash hangs over the land around
                     vHeat = aHeat;
                     vColor.rgb = mix(vColor.rgb, vec3(0.025, 0.02, 0.02), smoothstep(0.02, 0.3, aHeat));
-                    vColor.rgb *= 1.0 - 0.4 * uAsh.w * smoothstep(0.2, 0.9, dot(normalize(position), uAsh.xyz));`)
+                    float ash = 0.0;
+                    for (int i = 0; i < ${CLOUDS}; i++) ash = max(ash, uAsh[i].w * smoothstep(0.2, 0.9, dot(normalize(position), uAsh[i].xyz)));
+                    vColor.rgb *= 1.0 - 0.4 * ash;`)
             shader.fragmentShader = shader.fragmentShader
                 .replace('void main() {', 'varying float vHeat;\nvoid main() {')
                 .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -164,9 +199,13 @@ export default class Planet {
         attribute.needsUpdate = true
     }
 
-    update(sunDirection: THREE.Vector3, volcano?: VolcanoState): void {
-        if (volcano) this.ash.value.set(...volcano.direction, volcano.ash)
-        else this.ash.value.w = 0
+    update(sunDirection: THREE.Vector3, disasters: DisasterState[]): void {
+        const thickest = [...disasters].sort((a, b) => b.ash - a.ash)
+        this.ash.value.forEach((cloud, i) => {
+            const disaster = thickest[i]
+            if (disaster) cloud.set(...disaster.direction, disaster.ash)
+            else cloud.w = 0
+        })
         this.atmosphereMaterial.uniforms['uSunDirection'].value.copy(sunDirection)
     }
 

@@ -4,17 +4,65 @@ import { generateName } from './Engine/Utils/name-generator.ts'
 const engine = new Engine(document.querySelector('canvas.webgl'))
 const byId = (id) => document.getElementById(id)
 
-const show = (id, visible) => { byId(id).style.display = visible ? 'block' : 'none' }
-show('restartBox', false)
+const show = (id, visible) => { byId(id).hidden = !visible }
+byId('showInfoAction').addEventListener('click', () => { show('basicInfo', true); show('restartBox', false) })
 byId('closeInfoAction').addEventListener('click', () => show('basicInfo', false))
+byId('showRestartBox').addEventListener('click', () => { show('restartBox', true); show('basicInfo', false) })
 byId('closeRestartAction').addEventListener('click', () => show('restartBox', false))
-byId('showRestartBox').addEventListener('click', () => show('restartBox', true))
+// on small screens the numbers would cover the planet
+if (window.innerWidth < 720) byId('infoBox').open = false
 
+const press = (button, pressed) => button.setAttribute('aria-pressed', pressed)
 let isOrbiting = false
 byId('orbitAction').addEventListener('click', () => {
     engine.world.toggleOrbit()
     isOrbiting = !isOrbiting
-    byId('orbitAction').innerText = isOrbiting ? 'Stop orbiting' : 'Start orbiting'
+    press(byId('orbitAction'), isOrbiting)
+})
+
+// --- Tools ---
+
+const touch = window.matchMedia('(pointer: coarse)').matches
+const BRUSH_HINT = touch ? 'drag (turn with two fingers)' : 'hold and drag (right button turns the planet)'
+const CLICK = touch ? 'Tap' : 'Click'
+const TOOLS = [
+    { tool: 'look', label: 'Look' },
+    { tool: 'volcano', label: 'Volcano', danger: true, hint: `${CLICK} where it should erupt`, divide: true },
+    { tool: 'meteorite', label: 'Meteorite', danger: true, hint: `${CLICK} where it should hit` },
+    { tool: 'raise', label: 'Raise', hint: `Raise the ground: ${BRUSH_HINT}`, divide: true },
+    { tool: 'lower', label: 'Lower', hint: `Lower the ground: ${BRUSH_HINT}` },
+    { tool: 'smooth', label: 'Smooth', hint: `Smooth the ground: ${BRUSH_HINT}` },
+    { tool: 'level', label: 'Level', hint: `Level to where you start: ${BRUSH_HINT}` },
+]
+
+const toolButtons = new Map()
+const useTool = (tool) => {
+    const { hint } = TOOLS.find((entry) => entry.tool === tool)
+    engine.tools.use(tool)
+    toolButtons.forEach((button, name) => press(button, name === tool))
+    show('toolOptions', Boolean(hint))
+    show('strengthBox', engine.tools.isBrush)
+    byId('toolHint').textContent = hint ?? ''
+}
+for (const { tool, label, danger, divide } of TOOLS) {
+    if (divide) byId('toolbar').append(Object.assign(document.createElement('div'), { className: 'divider' }))
+    const button = document.createElement('button')
+    button.className = danger ? 'link danger' : 'link'
+    button.textContent = label
+    button.addEventListener('click', () => useTool(tool))
+    byId('toolbar').append(button)
+    toolButtons.set(tool, button)
+}
+useTool('look')
+window.addEventListener('keydown', (event) => { if (event.key === 'Escape') useTool('look') })
+
+byId('sizeInput').addEventListener('input', (event) => {
+    engine.tools.size = Number(event.target.value)
+    byId('sizeValue').textContent = engine.tools.size.toFixed(1)
+})
+byId('strengthInput').addEventListener('input', (event) => {
+    engine.tools.strength = Number(event.target.value) / 100
+    byId('strengthValue').textContent = `${event.target.value}%`
 })
 
 byId('speedInput').addEventListener('input', (event) => {
@@ -41,7 +89,7 @@ const addSetting = (id, label, input) => {
     const box = document.createElement('div')
     box.className = 'inputs-box'
     const name = document.createElement('label')
-    name.textContent = `${label}:`
+    name.textContent = label
     name.htmlFor = input.id = id
     box.append(name, input)
     byId('settings').append(box)
@@ -117,32 +165,29 @@ const bar = (share) => {
 
 const worldRows = () => {
     const { stats, rate, settings } = engine.world
-    if (!stats) return [row('Growing a planet...', '')]
+    if (!stats) return []
     const deaths = Object.entries(stats.deaths).filter(([, count]) => count > 0)
     return [
         row('FPS', Math.round(engine.time.currentFPS)),
         row('Ticks per second', Math.round(rate)),
         row('Seed', settings.seed),
-        title(stats.population === 0 ? 'Everyone died' : `Population: ${stats.population}`),
+        title('Life'),
         row('sun feeders', stats.sunFeeders),
         row('plant eaters', stats.grazers),
         row('meat eaters', stats.meatEaters),
         row('in water', stats.swimming),
         row('sick', stats.sick),
-        row('volcano', engine.world.volcano?.erupting ? 'erupting!' : stats.eruptions ? `${stats.eruptions} so far` : 'quiet'),
+        row('eruptions', stats.eruptions),
+        row('meteorites', stats.impacts),
         row('born', stats.births),
         ...(deaths.length ? [title('Deaths')] : []),
         ...deaths.map(([cause, count]) => row(readable(cause), count)),
     ]
 }
 
-const critterRows = () => {
-    const critter = engine.world.selected
-    if (!critter) return []
+const critterRows = (critter) => {
     const { genes, traits } = critter
-    const name = generateName(genes.red, genes.green, genes.blue)
     return [
-        title(name.charAt(0).toUpperCase() + name.slice(1)),
         row('is', ACTIVITIES[critter.activity] + (critter.sick ? ', sick' : '')),
         row('health', `${Math.round(critter.hp)} / ${Math.round(traits.maxHp * critter.growth)}`),
         row('energy', `${Math.round(critter.energy)} / ${Math.round(traits.maxEnergy)}`),
@@ -153,7 +198,24 @@ const critterRows = () => {
     ]
 }
 
+/** Uid of the critter whose panel was closed. It stays closed until another one is clicked. */
+let closed = 0
+byId('closeCritterAction').addEventListener('click', () => {
+    closed = engine.world.selected?.uid ?? 0
+    show('critterBox', false)
+})
+
 setInterval(() => {
+    const { stats, selected } = engine.world
+    byId('population').textContent = !stats ? 'Growing a planet...'
+        : stats.population === 0 ? 'Everyone died' : `${stats.population.toLocaleString('en-US')} critters`
     byId('worldInfo').replaceChildren(...worldRows())
-    byId('critterInfo').replaceChildren(...critterRows())
+
+    const visible = selected !== undefined && selected.uid !== closed
+    show('critterBox', visible)
+    if (!visible) return
+    const { red, green, blue } = selected.genes
+    const name = generateName(red, green, blue)
+    byId('critterName').textContent = name.charAt(0).toUpperCase() + name.slice(1)
+    byId('critterInfo').replaceChildren(...critterRows(selected))
 }, 300)

@@ -6,6 +6,7 @@ import { STRIDE, SnapshotWriter, describe, pick } from './snapshot.ts';
 const MAX_SLICE_MS = 30;
 const SNAPSHOT_MS = 1000 / 30;
 const VEGETATION_MS = 500;
+const HEIGHTS_MS = 60;
 
 const post = (message: FromWorker, transfer: Transferable[] = []) =>
     (self as unknown as Worker).postMessage(message, transfer);
@@ -17,7 +18,7 @@ let selected = 0;
 /** Buffers not in use by the renderer. When there are none it is behind, and snapshots are skipped. */
 let buffers: ArrayBuffer[] = [];
 
-let last = 0, owed = 0, lastSnapshot = 0, lastVegetation = 0;
+let last = 0, owed = 0, lastSnapshot = 0, lastVegetation = 0, lastHeights = 0;
 let dirty = true;
 let terrainVersion = 0;
 let rate = 0, rateTicks = 0, rateSince = 0;
@@ -27,7 +28,7 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
     if (message.type === 'start') {
         simulation = new Simulation(message.settings);
         writer = new SnapshotWriter(simulation);
-        terrainVersion = simulation.volcanoes.version;
+        terrainVersion = simulation.terrain.version;
         speed = message.speed;
         const bytes = simulation.capacity * 2 * STRIDE * 4;
         buffers = [new ArrayBuffer(bytes), new ArrayBuffer(bytes), new ArrayBuffer(bytes)];
@@ -39,7 +40,16 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
         speed = message.speed;
     } else if (message.type === 'recycle') {
         buffers.push(message.buffer);
-    } else if (simulation) {
+    } else if (!simulation) {
+        return;
+    } else if (message.type === 'sculpt') {
+        simulation.sculpt(message.brush, message.at, message.size, message.amount, message.target);
+        dirty = true;
+    } else if (message.type === 'disaster') {
+        if (message.kind === 'volcano') simulation.disasters.erupt(message.at, message.size);
+        else simulation.disasters.strike(message.at, message.size);
+        dirty = true;
+    } else {
         selected = pick(simulation, message.origin, message.direction);
         dirty = true;
     }
@@ -75,20 +85,21 @@ function loop(): void {
         const buffer = buffers.pop()!;
         const { count, stats } = writer.write(new Float32Array(buffer), selected);
         post({
-            type: 'snapshot', buffer, count, stats, rate, volcano: s.volcanoes.state,
+            type: 'snapshot', buffer, count, stats, rate, disasters: s.disasters.state,
             sunAngle: s.sunAngle, selected: describe(s, selected),
         }, [buffer]);
     }
     if (done - lastVegetation > VEGETATION_MS) {
         lastVegetation = done;
         const vegetation = Uint8Array.from(s.vegetation, (v) => Math.min(255, v * 255));
-        const heat = Uint8Array.from(s.volcanoes.heat, (v) => v * 255);
+        const heat = Uint8Array.from(s.disasters.heat, (v) => v * 255);
         post({ type: 'vegetation', vegetation, heat }, [vegetation.buffer, heat.buffer]);
-        if (s.volcanoes.version !== terrainVersion) {
-            terrainVersion = s.volcanoes.version;
-            const heights = s.terrain.heights.slice();
-            post({ type: 'heights', heights }, [heights.buffer]);
-        }
+    }
+    if (s.terrain.version !== terrainVersion && done - lastHeights > HEIGHTS_MS) {
+        lastHeights = done;
+        terrainVersion = s.terrain.version;
+        const heights = s.terrain.heights.slice();
+        post({ type: 'heights', heights }, [heights.buffer]);
     }
     setTimeout(loop, owed >= 1 ? 0 : 4);
 }

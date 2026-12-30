@@ -4,17 +4,65 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0b0d12">
     <title>SOLS</title>
     <link rel="stylesheet" href="./style.css">
 </head>
 
 <body>
     <canvas class="webgl"></canvas>
-    <div id="basicInfo" class="main-box">
-        <div class="top-bar">
-            <button id="closeInfoAction" class="btn">X</button> version 0.5.0
+
+    <nav class="nav bar glass rim" aria-label="Main">
+        <button id="showInfoAction" class="link">About</button>
+        <button id="orbitAction" class="link" aria-pressed="false">Orbit</button>
+        <button id="showRestartBox" class="link">New planet</button>
+    </nav>
+
+    <details id="infoBox" class="panel glass rim" open>
+        <summary class="panel-title"><span id="population">Growing a planet...</span></summary>
+        <div class="panel-body">
+            <div class="slider">
+                <label for="speedInput">speed</label>
+                <input type="range" id="speedInput" min="0" max="8" step="0.5" value="1">
+                <span id="speedValue">1x</span>
+            </div>
+            <div id="worldInfo"></div>
         </div>
-        <div class="scrollable-content">
+    </details>
+
+    <section id="critterBox" class="panel glass rim" hidden>
+        <div class="panel-title">
+            <span id="critterName"></span>
+            <button id="closeCritterAction" class="close" aria-label="Close">✕</button>
+        </div>
+        <div id="critterInfo" class="panel-body"></div>
+    </section>
+
+    <div class="tools">
+        <div id="toolOptions" class="tool-options glass rim" hidden>
+            <p id="toolHint"></p>
+            <div class="sliders">
+                <div class="slider">
+                    <label for="sizeInput">size</label>
+                    <input type="range" id="sizeInput" min="0.4" max="4" step="0.1" value="1.5">
+                    <span id="sizeValue">1.5</span>
+                </div>
+                <div id="strengthBox" class="slider">
+                    <label for="strengthInput">strength</label>
+                    <input type="range" id="strengthInput" min="0" max="100" step="5" value="50">
+                    <span id="strengthValue">50%</span>
+                </div>
+            </div>
+        </div>
+        <div id="toolbar" class="bar glass rim" role="toolbar" aria-label="Tools"></div>
+    </div>
+
+    <div id="basicInfo" class="dialog glass rim" role="dialog" aria-label="About">
+        <div class="panel-title">
+            <span>SOLS <small>version 0.6.0</small></span>
+            <button id="closeInfoAction" class="close" aria-label="Close">✕</button>
+        </div>
+        <div class="dialog-body">
             <h2>
                 TLDR:
             </h2>
@@ -53,7 +101,8 @@
             <p>
                 Crowds breed diseases. They jump most easily between relatives, so a species that takes over gets hit the hardest. Those with
                 purple spots are sick. Now and then a volcano erupts: it raises new land, burns everything near, darkens
-                the sky with ash and leaves rich soil behind.
+                the sky with ash and leaves rich soil behind. A
+                meteorite only comes when you call it.
             </p>
             <p>
                 Critters see each other and decide: hunt, run, fight back, join a pack, stay with the herd or keep their
@@ -64,8 +113,12 @@
             </h2>
             <p>
                 Move the view around, or let it orbit. Speed the time up. Restart with a different planet: the same seed
-                and settings always give the same world. Click on
+                and settings always give the same world, as long as you don't interfere. Click on
                 the critters to check their stats and genes.
+            </p>
+            <p>
+                Or interfere. Set off a volcano, drop a meteorite, or use the brushes to raise, lower, smooth and level the
+                ground. New land, new seas and mountain ranges change who can live where.
             </p>
             <h2>
                 Story behind:
@@ -92,30 +145,16 @@
             </p>
         </div>
     </div>
-    <div id="restartBox" class="main-box">
-        <div class="top-bar">
-            <button id="closeRestartAction" class="btn">X</button>
+
+    <div id="restartBox" class="dialog glass rim" role="dialog" aria-label="New planet" hidden>
+        <div class="panel-title">
+            <span>New planet</span>
+            <button id="closeRestartAction" class="close" aria-label="Close">✕</button>
         </div>
-        <div class="scrollable-content ">
-            <div id="settings"></div>
+        <div id="settings" class="dialog-body"></div>
+        <div class="dialog-actions">
+            <button id="restartAction" class="pill">Start</button>
         </div>
-        <div class="top-bar">
-            <button id="restartAction" class="btn">Restart simulation</button>
-        </div>
-    </div>
-    <div id="infoBox" class="info-box">
-        <div class="top-bar">
-            <button id="orbitAction" class="btn">Start orbiting</button>
-            <button id="showRestartBox" class="btn">Restart simulation</button>
-        </div>
-        
-        <div class="speed-box">
-            <label for="speedInput">speed:</label>
-            <input type="range" id="speedInput" min="0" max="8" step="0.5" value="1">
-            <span id="speedValue">1x</span>
-        </div>
-        <div id="worldInfo"></div>
-        <div id="critterInfo"></div>
     </div>
     <script type="module" src="./script.js"></script>
 </body>

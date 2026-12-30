@@ -4,8 +4,9 @@ import type { TraitName, Traits } from './genes.ts';
 import { Grid } from './grid.ts';
 import { Random } from './random.ts';
 import { Terrain } from './terrain.ts';
+import type { Brush, Vec3 } from './terrain.ts';
 import type { TerrainSettings } from './terrain.ts';
-import { BURNING, Volcanoes } from './volcano.ts';
+import { BLAST, BURNING, Disasters } from './disasters.ts';
 
 export interface SimulationSettings extends TerrainSettings {
     organisms: number;
@@ -61,6 +62,8 @@ const STRANGER_CONTAGION = 0.25; // relative to family
 const OUTBREAK = 1e-7;         // chance per look and per neighbour that a new disease starts
 const SICK_TICKS = 260;
 const SICK_DAMAGE = 0.2;
+/** Heat left in lava after each tick. */
+const COOLING = 0.9965;
 const RECOVERED_TICKS = 1500;  // protected after getting well
 
 const KIN_DISTANCE_SQ = 0.16 ** 2;
@@ -70,8 +73,8 @@ const EFFECT_TICKS = 10;
 
 export const Activity = { REST: 0, WANDER: 1, GRAZE: 2, HUNT: 3, FEED: 4, FLEE: 5, FIGHT: 6 } as const;
 export const Effect = { NONE: 0, ATTACK: 1, HURT: 2, BIRTH: 3 } as const;
-export const CAUSES = ['hunger', 'age', 'killed', 'drowned', 'driedOut', 'disease', 'volcano'] as const;
-const Cause = { HUNGER: 0, AGE: 1, KILLED: 2, DROWNED: 3, DRIED: 4, DISEASE: 5, VOLCANO: 6 } as const;
+export const CAUSES = ['hunger', 'age', 'killed', 'drowned', 'driedOut', 'disease', 'burned', 'meteorite'] as const;
+const Cause = { HUNGER: 0, AGE: 1, KILLED: 2, DROWNED: 3, DRIED: 4, DISEASE: 5, BURNED: 6, METEORITE: 7 } as const;
 
 type TraitArrays = Record<TraitName, Float32Array>;
 
@@ -86,7 +89,7 @@ export class Simulation {
     readonly terrain: Terrain;
     readonly capacity: number;
     readonly random: Random;
-    readonly volcanoes: Volcanoes;
+    readonly disasters: Disasters;
 
     tick = 0;
     population = 0;
@@ -196,14 +199,14 @@ export class Simulation {
         this.freeCritters = Int32Array.from({ length: n }, (_, i) => n - 1 - i);
         this.freeCorpses = Int32Array.from({ length: n }, (_, i) => 2 * n - 1 - i);
 
-        this.grid = new Grid(settings.radius + this.terrain.maxHeight + 0.1, GRID_CELL, 2 * n);
+        this.grid = new Grid(settings.radius + this.terrain.ceiling + 0.1, GRID_CELL, 2 * n);
         this.gridIds = new Int32Array(2 * n);
 
         const { capacity, resolution } = this.terrain;
         this.vegetation = capacity.map((c) => c * 0.7);
         this.cellEnergy = PLANT_ENERGY * 4 * Math.PI * settings.radius ** 2 / (6 * resolution ** 2);
 
-        this.volcanoes = new Volcanoes(this.terrain, new Random(settings.seed + 13), settings.volcanoes);
+        this.disasters = new Disasters(this.terrain, new Random(settings.seed + 13), settings.volcanoes);
         this.populate();
     }
 
@@ -284,7 +287,10 @@ export class Simulation {
         this.sunX = Math.cos(this.sunAngle);
         this.sunZ = Math.sin(this.sunAngle);
 
-        if (this.volcanoes.step(this.vegetation)) this.settle();
+        for (const { direction, reach, impact } of this.disasters.step(this.vegetation)) {
+            if (impact) this.blast(direction, reach);
+            this.settle(direction, reach);
+        }
         this.regrow();
         this.decay();
 
@@ -305,14 +311,9 @@ export class Simulation {
         }
     }
 
-    /** Lifts everyone around an eruption onto the ground that has just risen under them. */
-    private settle(): void {
-        const { direction: [cx, cy, cz], reach } = this.volcanoes;
-        const cos = Math.cos(reach / this.terrain.radius);
-        const near = (id: number) => {
-            const x = this.x[id], y = this.y[id], z = this.z[id];
-            return x * cx + y * cy + z * cz > cos * Math.sqrt(x * x + y * y + z * z);
-        };
+    /** Puts everyone around a place back on the ground after it has moved. */
+    private settle(direction: Vec3, reach: number): void {
+        const near = (id: number) => this.distanceTo(id, direction) < reach + 0.1;
         for (let k = 0; k < this.population; k++) {
             const i = this.alive[k];
             if (near(i)) this.place(i, this.x[i], this.y[i], this.z[i]);
@@ -326,14 +327,44 @@ export class Simulation {
         }
     }
 
+    /** Distance along the surface from a body to a direction of length 1. */
+    private distanceTo(id: number, [cx, cy, cz]: Vec3): number {
+        const x = this.x[id], y = this.y[id], z = this.z[id];
+        return Math.acos(Math.min(1, (x * cx + y * cy + z * cz) / Math.sqrt(x * x + y * y + z * z))) * this.terrain.radius;
+    }
+
+    /** A meteorite kills everyone where it lands, and hurts those around. */
+    private blast(direction: Vec3, reach: number): void {
+        const crater = reach / BLAST;
+        // backwards, since a death swaps the last critter into its place
+        for (let k = this.population - 1; k >= 0; k--) {
+            const i = this.alive[k], distance = this.distanceTo(i, direction);
+            if (distance > reach) continue;
+            const force = Math.min(1, (reach - distance) / (reach - crater));
+            this.hp[i] -= force * this.traits.maxHp[i] * this.growth[i];
+            this.show(i, Effect.HURT);
+            this.alarm[i] = ALARM_TICKS;
+            if (this.hp[i] <= 0) this.die(k, Cause.METEORITE);
+        }
+    }
+
+    /** One dab with a terrain brush, see Terrain.sculpt(). */
+    sculpt(brush: Brush, at: Vec3, size: number, amount: number, target?: number): void {
+        this.terrain.sculpt(brush, at, size, amount, target);
+        this.settle(at, size);
+    }
+
     private regrow(): void {
-        const heat = this.volcanoes.heat;
+        const { heat, ash } = this.disasters;
         const { vegetation } = this, { capacity } = this.terrain;
         const slice = this.tick % VEG_SLICES;
-        const rate = REGROWTH * VEG_SLICES * (1 - 0.4 * this.volcanoes.ash);
+        const rate = REGROWTH * VEG_SLICES * (1 - 0.4 * ash);
         for (let c = slice; c < vegetation.length; c += VEG_SLICES) {
             const v = vegetation[c], max = capacity[c];
-            if (heat[c] > 0.1) { vegetation[c] = 0; continue; }
+            if (heat[c] > 0) {
+                heat[c] = heat[c] < 0.01 ? 0 : heat[c] * COOLING ** VEG_SLICES;
+                if (heat[c] > 0.1) { vegetation[c] = 0; continue; }
+            }
             if (max < 0.01) { vegetation[c] = v * 0.9; continue; }
             // the constant lets bare ground seed itself again
             vegetation[c] = v + (v + 0.03) * rate * (1 - v / max);
@@ -529,7 +560,7 @@ export class Simulation {
             const dx = hx * f + sx * l, dy = hy * f + sy * l, dz = hz * f + sz * l;
             const h = terrain.heightAt(px + dx * reach, py + dy * reach, pz + dz * reach);
             let value = appetite * this.vegetation[terrain.cell];
-            if (this.volcanoes.heat[terrain.cell] > BURNING) value -= 8;
+            if (this.disasters.heat[terrain.cell] > BURNING) value -= 8;
             if (h > 0) {
                 const slope = (h - Math.max(0, here)) / reach;
                 if (slope > maxSlope * 0.8) value -= 2.5;
@@ -589,12 +620,15 @@ export class Simulation {
         return light > 0 ? light : 0;
     }
 
-    /** Share of sunlight that gets through volcanic ash. */
+    /** Share of sunlight that gets through the ash of all disasters. */
     private sky(i: number): number {
-        const { ash, direction: [cx, cy, cz] } = this.volcanoes;
-        if (ash < 0.02) return 1;
-        const near = (this.x[i] * cx + this.y[i] * cy + this.z[i] * cz) / this.terrain.radius;
-        return near < 0.2 ? 1 : 1 - 0.85 * ash * Math.min(1, (near - 0.2) * 2.5);
+        let light = 1;
+        for (const { ash, direction } of this.disasters.active) {
+            if (ash < 0.02) continue;
+            const near = (this.x[i] * direction[0] + this.y[i] * direction[1] + this.z[i] * direction[2]) / this.terrain.radius;
+            if (near > 0.2) light = Math.min(light, 1 - 0.85 * ash * Math.min(1, (near - 0.2) * 2.5));
+        }
+        return light;
     }
 
     /** One tick of a critter's life. Returns the cause of death, or -1. */
@@ -641,9 +675,9 @@ export class Simulation {
                 if (--this.sick[i] === 0) this.sick[i] = -RECOVERED_TICKS;
             }
         }
-        if (this.volcanoes.heat[this.cell[i]] > BURNING) {
+        if (this.disasters.heat[this.cell[i]] > BURNING) {
             hp[i] -= 2;
-            if (hp[i] <= 0) { energy[i] = e; return Cause.VOLCANO; }
+            if (hp[i] <= 0) { energy[i] = e; return Cause.BURNED; }
         }
 
         // the wrong element kills, the faster the worse the body fits it

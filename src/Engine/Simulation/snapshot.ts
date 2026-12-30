@@ -3,6 +3,7 @@ import type { GeneName, Traits } from './genes.ts';
 import { BODY_SHAPE, writeBody } from './body.ts';
 import { CAUSES } from './simulation.ts';
 import type { Simulation } from './simulation.ts';
+import type { Vec3 } from './terrain.ts';
 
 /** Floats per rendered body. The layout matches the attributes in World/critters.ts. */
 export const STRIDE = 28;
@@ -23,6 +24,8 @@ export interface Stats {
     swimming: number;
     sick: number;
     eruptions: number;
+    /** Meteorites that have hit. */
+    impacts: number;
 }
 
 export interface CritterInfo {
@@ -122,7 +125,7 @@ export class SnapshotWriter {
             stats: {
                 tick: s.tick, population: s.population, corpses: s.corpses, births: s.births,
                 deaths: Object.fromEntries(CAUSES.map((name, c) => [name, s.deaths[c]])) as Stats['deaths'],
-                sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.volcanoes.eruptions,
+                sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.disasters.eruptions, impacts: s.disasters.impacts,
             },
         };
     }
@@ -140,8 +143,6 @@ export function describe(s: Simulation, uid: number): CritterInfo | undefined {
         generation: s.generation[i], activity: s.activity[i], sick: s.sick[i] > 0,
     };
 }
-
-export type Vec3 = [number, number, number];
 
 /** Uid of the first living critter a ray meets, or 0. The direction must have length 1. */
 export function pick(s: Simulation, origin: Vec3, direction: Vec3): number {

@@ -1,11 +1,14 @@
 import type { SimulationSettings } from './simulation.ts';
-import type { CritterInfo, Stats, Vec3 } from './snapshot.ts';
-import type { TerrainData } from './terrain.ts';
-import type { VolcanoState } from './volcano.ts';
+import type { DisasterState } from './disasters.ts';
+import type { CritterInfo, Stats } from './snapshot.ts';
+import type { Brush, TerrainData, Vec3 } from './terrain.ts';
 
 export type ToWorker =
     | { type: 'start'; settings: SimulationSettings; speed: number }
     | { type: 'speed'; speed: number }
+    /** A brush dab, see Terrain.sculpt(). Places are directions of length 1. */
+    | { type: 'sculpt'; brush: Brush; at: Vec3; size: number; amount: number; target: number }
+    | { type: 'disaster'; kind: DisasterState['kind']; at: Vec3; size: number }
     | { type: 'pick'; origin: Vec3; direction: Vec3 }
     /** Hands a drawn buffer back for reuse. */
     | { type: 'recycle'; buffer: ArrayBuffer };
@@ -21,7 +24,7 @@ export type FromWorker =
         count: number;
         sunAngle: number;
         stats: Stats;
-        volcano?: VolcanoState;
+        disasters: DisasterState[];
         /** Ticks per second actually reached. */
         rate: number;
         selected?: CritterInfo;

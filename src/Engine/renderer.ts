@@ -30,7 +30,7 @@ export default class EngineRenderer{
         }
         this.instance.toneMapping = THREE.CineonToneMapping
         this.instance.toneMappingExposure = 1.75
-        this.instance.setClearColor('#211d20')
+        this.instance.setClearColor('#0b0d12')
         this.instance.setSize(this.sizes.width, this.sizes.height)
         this.instance.setPixelRatio(this.sizes.pixelRatio)
     }

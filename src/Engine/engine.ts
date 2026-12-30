@@ -5,6 +5,7 @@ import Sizes from './Utils/sizes.ts'
 import Time from './Utils/time.ts'
 import Camera from './camera.ts'
 import Renderer from './renderer.ts'
+import Tools from './tools.ts'
 import World from './World/world.ts'
 import type { SimulationSettings } from './Simulation/simulation.ts'
 
@@ -18,6 +19,7 @@ export default class Engine {
     camera!: Camera;
     renderer!: Renderer;
     world!: World;
+    tools!: Tools;
     debug!: Debug;
     sizes!: Sizes;
     time!: Time;
@@ -39,6 +41,7 @@ export default class Engine {
         this.camera = new Camera()
         this.renderer = new Renderer()
         this.world = new World()
+        this.tools = new Tools(this)
 
         this.sizes.on('resize', () => {
             this.camera.resize()
@@ -48,28 +51,9 @@ export default class Engine {
         this.time.on('tick', () => {
             this.camera.update()
             this.world.update(this.time.delta)
+            this.tools.update(this.time.delta)
             this.renderer.update()
         })
-
-        // A press that moves is the camera being dragged, not a click on a critter
-        let pressX = 0, pressY = 0
-        this.canvas.addEventListener('pointerdown', (event) => {
-            pressX = event.clientX
-            pressY = event.clientY
-        })
-        this.canvas.addEventListener('click', (event) => {
-            if (Math.hypot(event.clientX - pressX, event.clientY - pressY) < 5) this.select(event)
-        })
-    }
-
-    private select(event: MouseEvent) {
-        const mouse = new THREE.Vector2(
-            event.clientX / this.sizes.width * 2 - 1,
-            -event.clientY / this.sizes.height * 2 + 1,
-        )
-        const raycaster = new THREE.Raycaster()
-        raycaster.setFromCamera(mouse, this.camera.instance)
-        this.world.select(raycaster.ray)
     }
 
     resetSimulation(settings: SimulationSettings) {

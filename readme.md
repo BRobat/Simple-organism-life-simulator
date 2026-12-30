@@ -29,10 +29,10 @@ The page only draws the snapshots it receives.
 
 | File | What is in it |
 | --- | --- |
-| `terrain.ts` | procedural heightmap on a cube-sphere, sea level, how fertile each cell is |
+| `terrain.ts` | procedural heightmap on a cube-sphere, sea level, how fertile each cell is, terrain brushes |
 | `genes.ts` | the genes, their trade-offs (`express`) and inheritance |
 | `simulation.ts` | behaviour, interactions, energy, births and deaths. The balance constants are at the top |
-| `volcano.ts` | eruptions: they change the heightmap, spread lava and ash, and leave fertile soil |
+| `disasters.ts` | volcanoes and meteorites: they change the heightmap, burn and spread ash |
 | `grid.ts` | neighbour search |
 | `snapshot.ts` | packs the state for the GPU, picking, info about one critter |
 | `worker.ts`, `protocol.ts` | the loop, and the messages between worker and page |
