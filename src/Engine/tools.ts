@@ -1,21 +1,25 @@
 import * as THREE from 'three'
 import type Engine from './engine.ts'
+import type { Release } from './Simulation/genes.ts'
 import type { Brush } from './Simulation/terrain.ts'
 import { BLAST } from './Simulation/disasters.ts'
 import Cursor from './World/cursor.ts'
 
-export type Tool = 'look' | 'volcano' | 'meteorite' | Brush
+export type Tool = 'look' | 'spawn' | 'volcano' | 'meteorite' | Brush
 
 /** Time between two dabs of a brush. */
 const DAB_MS = 33
 
-/** Turns the pointer into clicks on critters, disasters and brush strokes. */
+/** Turns the pointer into clicks on critters, releases, disasters and brush strokes. */
 export default class Tools {
     tool: Tool = 'look'
     /** Radius in world units. */
     size = 1.5
     /** 0 to 1. */
     strength = 0.5
+    /** Who the spawn tool releases, and how many at once. */
+    release: Release = 'mixed'
+    count = 20
 
     private engine: Engine
     private cursor: Cursor
@@ -50,7 +54,7 @@ export default class Tools {
     }
 
     get isBrush(): boolean {
-        return this.tool !== 'look' && this.tool !== 'volcano' && this.tool !== 'meteorite'
+        return this.tool !== 'look' && this.tool !== 'spawn' && this.tool !== 'volcano' && this.tool !== 'meteorite'
     }
 
     use(tool: Tool): void {
@@ -84,9 +88,10 @@ export default class Tools {
     private click(event: MouseEvent): void {
         this.track(event)
         if (this.tool === 'look') return this.engine.world.select(this.ray())
-        if (this.tool !== 'volcano' && this.tool !== 'meteorite') return
-        const place = this.place()
-        if (place) this.engine.world.disaster(this.tool, place, this.size)
+        const place = this.isBrush ? undefined : this.place()
+        if (!place) return
+        if (this.tool === 'spawn') this.engine.world.release(this.release, place, this.size, this.count)
+        else if (this.tool === 'volcano' || this.tool === 'meteorite') this.engine.world.disaster(this.tool, place, this.size)
     }
 
     /** Called once per rendered frame, with the time since the last one in milliseconds. */

@@ -41,11 +41,17 @@
     <div class="tools">
         <div id="toolOptions" class="tool-options glass rim" hidden>
             <p id="toolHint"></p>
+            <div id="releases" class="choices" role="group" aria-label="Who to spawn"></div>
             <div class="sliders">
                 <div class="slider">
                     <label for="sizeInput">size</label>
                     <input type="range" id="sizeInput" min="0.4" max="4" step="0.1" value="1.5">
                     <span id="sizeValue">1.5</span>
+                </div>
+                <div id="countBox" class="slider">
+                    <label for="countInput">count</label>
+                    <input type="range" id="countInput" min="1" max="200" step="1" value="20">
+                    <span id="countValue">20</span>
                 </div>
                 <div id="strengthBox" class="slider">
                     <label for="strengthInput">strength</label>
@@ -59,7 +65,7 @@
 
     <div id="basicInfo" class="dialog glass rim" role="dialog" aria-label="About">
         <div class="panel-title">
-            <span>SOLS <small>version 0.6.0</small></span>
+            <span>SOLS <small>version 0.7.0</small></span>
             <button id="closeInfoAction" class="close" aria-label="Close">✕</button>
         </div>
         <div class="dialog-body">
@@ -117,7 +123,7 @@
                 the critters to check their stats and genes.
             </p>
             <p>
-                Or interfere. Set off a volcano, drop a meteorite, or use the brushes to raise, lower, smooth and level the
+                Or interfere. Start with 0 organisms and spawn them yourself, set off a volcano, drop a meteorite, or use the brushes to raise, lower, smooth and level the
                 ground. New land, new seas and mountain ranges change who can live where.
             </p>
             <h2>

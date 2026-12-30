@@ -288,6 +288,15 @@ summary.panel-title {
     }
 }
 
+/* Who to spawn */
+.choices {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px;
+    padding: 3px 0;
+}
+
 .sliders {
     display: flex;
     justify-content: center;

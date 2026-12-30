@@ -10,6 +10,7 @@ import { DEFAULT_SETTINGS } from '../Simulation/simulation.ts'
 import type { SimulationSettings } from '../Simulation/simulation.ts'
 import type { CritterInfo, Stats } from '../Simulation/snapshot.ts'
 import type { DisasterState } from '../Simulation/disasters.ts'
+import type { Release } from '../Simulation/genes.ts'
 import type { Brush } from '../Simulation/terrain.ts'
 
 /** The visible world. All the life happens in the worker; this only shows its latest snapshot. */
@@ -94,6 +95,11 @@ export default class World {
     /** `at` is a direction of length 1. */
     disaster(kind: DisasterState['kind'], at: THREE.Vector3, size: number): void {
         this.send({ type: 'disaster', kind, at: at.toArray(), size })
+    }
+
+    /** Copies are made of the selected critter. */
+    release(kind: Release, at: THREE.Vector3, size: number, count: number): void {
+        this.send({ type: 'release', kind, at: at.toArray(), size, count })
     }
 
     sculpt(brush: Brush, at: THREE.Vector3, size: number, amount: number, target: number): void {

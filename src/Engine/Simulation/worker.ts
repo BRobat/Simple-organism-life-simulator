@@ -49,6 +49,9 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
         if (message.kind === 'volcano') simulation.disasters.erupt(message.at, message.size);
         else simulation.disasters.strike(message.at, message.size);
         dirty = true;
+    } else if (message.type === 'release') {
+        simulation.release(message.kind, message.at, message.size, message.count, selected);
+        dirty = true;
     } else {
         selected = pick(simulation, message.origin, message.direction);
         dirty = true;

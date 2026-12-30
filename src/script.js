@@ -27,6 +27,7 @@ const BRUSH_HINT = touch ? 'drag (turn with two fingers)' : 'hold and drag (righ
 const CLICK = touch ? 'Tap' : 'Click'
 const TOOLS = [
     { tool: 'look', label: 'Look' },
+    { tool: 'spawn', label: 'Spawn', hint: `${CLICK} land or sea to release critters` },
     { tool: 'volcano', label: 'Volcano', danger: true, hint: `${CLICK} where it should erupt`, divide: true },
     { tool: 'meteorite', label: 'Meteorite', danger: true, hint: `${CLICK} where it should hit` },
     { tool: 'raise', label: 'Raise', hint: `Raise the ground: ${BRUSH_HINT}`, divide: true },
@@ -42,6 +43,8 @@ const useTool = (tool) => {
     toolButtons.forEach((button, name) => press(button, name === tool))
     show('toolOptions', Boolean(hint))
     show('strengthBox', engine.tools.isBrush)
+    show('releases', tool === 'spawn')
+    show('countBox', tool === 'spawn')
     byId('toolHint').textContent = hint ?? ''
 }
 for (const { tool, label, danger, divide } of TOOLS) {
@@ -53,12 +56,40 @@ for (const { tool, label, danger, divide } of TOOLS) {
     byId('toolbar').append(button)
     toolButtons.set(tool, button)
 }
+// Everyone released with one click is one family, except for the mixed ones
+const RELEASES = { mixed: 'Mixed', sunFeeders: 'Sun feeders', plantEaters: 'Plant eaters', meatEaters: 'Meat eaters', copies: 'Copies' }
+const releaseButtons = new Map()
+const useRelease = (kind) => {
+    engine.tools.release = kind
+    releaseButtons.forEach((button, name) => press(button, name === kind))
+}
+for (const [kind, label] of Object.entries(RELEASES)) {
+    const button = document.createElement('button')
+    button.className = 'link'
+    button.textContent = label
+    button.addEventListener('click', () => useRelease(kind))
+    byId('releases').append(button)
+    releaseButtons.set(kind, button)
+}
+useRelease('mixed')
+/** Copies need a living critter to copy: the selected one. */
+const updateCopies = (name) => {
+    const button = releaseButtons.get('copies')
+    button.hidden = !name
+    button.textContent = `Copies of ${name}`
+    if (!name && engine.tools.release === 'copies') useRelease('mixed')
+}
+
 useTool('look')
 window.addEventListener('keydown', (event) => { if (event.key === 'Escape') useTool('look') })
 
 byId('sizeInput').addEventListener('input', (event) => {
     engine.tools.size = Number(event.target.value)
     byId('sizeValue').textContent = engine.tools.size.toFixed(1)
+})
+byId('countInput').addEventListener('input', (event) => {
+    engine.tools.count = Number(event.target.value)
+    byId('countValue').textContent = event.target.value
 })
 byId('strengthInput').addEventListener('input', (event) => {
     engine.tools.strength = Number(event.target.value) / 100
@@ -124,6 +155,8 @@ byId('restartAction').addEventListener('click', () => {
     settings.seed = Math.floor(Number(seedInput.value)) || 0
     settings.maxPopulation = Math.max(settings.maxPopulation, settings.organisms)
     engine.resetSimulation(settings)
+    // an empty planet is waiting for life
+    useTool(settings.organisms === 0 ? 'spawn' : 'look')
     show('restartBox', false)
 })
 
@@ -208,14 +241,15 @@ byId('closeCritterAction').addEventListener('click', () => {
 setInterval(() => {
     const { stats, selected } = engine.world
     byId('population').textContent = !stats ? 'Growing a planet...'
-        : stats.population === 0 ? 'Everyone died' : `${stats.population.toLocaleString('en-US')} critters`
+        : stats.population === 0 ? (Object.values(stats.deaths).some(Boolean) ? 'Everyone died' : 'No critters yet') : `${stats.population.toLocaleString('en-US')} critters`
     byId('worldInfo').replaceChildren(...worldRows())
 
     const visible = selected !== undefined && selected.uid !== closed
     show('critterBox', visible)
-    if (!visible) return
+    if (!visible) return updateCopies()
     const { red, green, blue } = selected.genes
-    const name = generateName(red, green, blue)
-    byId('critterName').textContent = name.charAt(0).toUpperCase() + name.slice(1)
+    const raw = generateName(red, green, blue), name = raw.charAt(0).toUpperCase() + raw.slice(1)
+    byId('critterName').textContent = name
+    updateCopies(name)
     byId('critterInfo').replaceChildren(...critterRows(selected))
 }, 300)

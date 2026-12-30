@@ -1,10 +1,11 @@
 import { BODY_SHAPE, writeBody } from './body.ts';
-import { FIRST_MARKER, G, GENE_COUNT, SAFE_LAND, SAFE_SWIM, express, inherit, randomGenes } from './genes.ts';
+import { FIRST_MARKER, G, GENE_COUNT, SAFE_LAND, SAFE_SWIM, express, founderGenes, inherit, randomGenes } from './genes.ts';
 import type { TraitName, Traits } from './genes.ts';
 import { Grid } from './grid.ts';
 import { Random } from './random.ts';
 import { Terrain } from './terrain.ts';
 import type { Brush, Vec3 } from './terrain.ts';
+import type { Release } from './genes.ts';
 import type { TerrainSettings } from './terrain.ts';
 import { BLAST, BURNING, Disasters } from './disasters.ts';
 
@@ -228,6 +229,36 @@ export class Simulation {
             // stagger ages, or the founders would all die of old age together
             this.age[i] = this.random.next() * 0.5 * this.traits.lifespan[i];
         }
+    }
+
+    /**
+     * Releases up to `count` critters around a place, a direction of length 1. All but `mixed` are one family,
+     * which suits the place: swimmers in water, walkers on land. `parent` is the uid to make copies of.
+     * Returns how many there was room for.
+     */
+    release(kind: Release, at: Vec3, size: number, count: number, parent = 0): number {
+        const { random, terrain, genes } = this, limit = Math.min(this.capacity, this.settings.maxPopulation);
+        const original = kind === 'copies' ? this.uid.subarray(0, this.capacity).indexOf(parent) : -1;
+        if (kind === 'copies' && (parent <= 0 || original < 0)) return 0;
+        const wet = terrain.heightAt(...at) < 0;
+        let first = original, released = 0;
+        for (; released < count && this.population < limit; released++) {
+            const i = this.freeCritters[this.capacity - 1 - this.population], g = i * GENE_COUNT;
+            if (first >= 0) inherit(random, genes, first * GENE_COUNT, -1, g);
+            else founderGenes(random, genes, g, kind, wet);
+            if (kind !== 'mixed' && first < 0) first = i;
+
+            // near the shore, look for a spot on the right side of it
+            let x = at[0], y = at[1], z = at[2];
+            const spread = size * 0.7 / terrain.radius;
+            for (let attempt = 0; attempt < 12; attempt++) {
+                x = at[0] + random.signed() * spread; y = at[1] + random.signed() * spread; z = at[2] + random.signed() * spread;
+                if (original >= 0 || terrain.heightAt(x, y, z) < 0 === wet) break;
+            }
+            this.spawn(i, x, y, z, 1, 0.6);
+            this.age[i] = random.next() * 0.3 * this.traits.lifespan[i];
+        }
+        return released;
     }
 
     /** Brings slot i to life. Its genes must already be written. (x, y, z) is any vector towards its place. */

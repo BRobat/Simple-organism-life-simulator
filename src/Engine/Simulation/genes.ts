@@ -127,6 +127,29 @@ export function randomGenes(random: Random, out: Float32Array, offset: number): 
     out[offset + G.diet] **= 2;
 }
 
+/** What can be released by hand: everyone different, a new family with a way of life, or relatives of a living critter. */
+export const RELEASES = ['mixed', 'sunFeeders', 'plantEaters', 'meatEaters', 'copies'] as const;
+export type Release = typeof RELEASES[number];
+
+/** Random genes of someone who lives off the given food, on land or in water. */
+export function founderGenes(random: Random, out: Float32Array, offset: number, food: Release, water: boolean): void {
+    const set = (name: GeneName, from: number, to: number) => { out[offset + G[name]] = from + (to - from) * random.next(); };
+    // the budget can shrink fins below what is safe, so try again until the body fits the place
+    for (let attempt = 0; attempt < 50; attempt++) {
+        randomGenes(random, out, offset);
+        if (water) { set('swimming', 0.7, 1); set('climbing', 0, 0.1); set('armor', 0, 0.2); }
+        else set('swimming', 0, 0.15);
+        set('waterAffinity', water ? 0.8 : 0, water ? 1 : 0.2);
+        if (food === 'sunFeeders') { set('photosynthesis', 0.7, 1); set('diet', 0, 0.2); set('attack', 0, 0.2); }
+        else if (food === 'plantEaters') { set('photosynthesis', 0, 0.08); set('diet', 0, 0.12); set('attack', 0, 0.3); }
+        else if (food === 'meatEaters') {
+            set('photosynthesis', 0, 0.05); set('diet', 0.88, 1); set('attack', 0.5, 0.9); set('speed', 0.5, 0.9); set('aggression', 0.6, 1);
+        }
+        const { swim } = express(out, offset);
+        if (water ? swim >= SAFE_SWIM : swim <= SAFE_LAND) return;
+    }
+}
+
 /** Copies a parent's genes, mixing in the other parent's when there is one, with mutation. */
 export function inherit(random: Random, genes: Float32Array, a: number, b: number, child: number): void {
     for (let g = 0; g < GENE_COUNT; g++) {

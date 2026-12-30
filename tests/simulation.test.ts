@@ -287,3 +287,32 @@ test('brushes raise, lower, level and smooth the ground without cracks between c
 
     assert.ok(widestGap() <= gap + 1e-3, `cracks between faces: ${widestGap()}, was ${gap}`);
 });
+
+test('an empty planet stays empty until critters are released, who suit the place and their food', () => {
+    const s = run(new Simulation(settings({ organisms: 0, volcanoes: 0, disease: 0 })), 200);
+    assert.equal(s.population, 0);
+    const d = s.terrain.vertexDirections;
+    const deep = s.terrain.heights.findIndex((h) => h < -0.6);
+    const sea: [number, number, number] = [d[deep * 3], d[deep * 3 + 1], d[deep * 3 + 2]];
+    const from = (start: number) => Array.from(s.alive.subarray(start, s.population));
+
+    assert.equal(s.release('sunFeeders', sea, 1, 15), 15);
+    for (const i of from(0)) {
+        assert.ok(s.height[i] < 0 && s.traits.swim[i] > SAFE_SWIM - 0.15, 'swimmers in the sea');
+        assert.ok(s.traits.photoGain[i] > s.traits.plantGain[i] && s.traits.photoGain[i] > s.traits.meatGain[i]);
+    }
+    assert.equal(s.release('meatEaters', lowland(s), 1, 15), 15);
+    const hunters = from(15);
+    for (const i of hunters) {
+        assert.ok(s.height[i] >= 0 && s.traits.swim[i] < SAFE_LAND + 0.15, 'walkers on land');
+        assert.ok(s.traits.meatGain[i] > s.traits.plantGain[i] && s.traits.meatGain[i] > s.traits.photoGain[i]);
+    }
+    allOnGround(s);
+
+    // copies resemble the original, and need one
+    assert.equal(s.release('copies', lowland(s), 1, 5, s.uid[hunters[0]]), 5);
+    for (const i of from(30)) assert.ok(Math.abs(s.genes[i * GENE_COUNT + G.red] - s.genes[hunters[0] * GENE_COUNT + G.red]) < 0.1);
+    assert.equal(s.release('copies', sea, 1, 5, 999999), 0);
+    assert.equal(s.release('mixed', sea, 2, 99999), 3000 - 35, 'up to the population limit');
+    run(s, 300);
+});
