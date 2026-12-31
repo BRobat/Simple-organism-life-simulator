@@ -149,8 +149,7 @@ export class SnapshotWriter {
                 + (s.activity[i] === 0 ? StateBit.ASLEEP : 0) + (s.sick[i] > 0 ? StateBit.SICK : 0) + s.effect[i] * StateBit.EFFECT;
             writeBody(s, i, out, o + 16);
             out[o + 27] = s.activity[i];
-            out[o + 30] = s.holding[i];
-            out[o + 31] = s.tick - s.usedAt[i] < 12 ? 1 : 0;
+            out[o + 31] = s.holding[i] + (s.tick - s.usedAt[i] < 12 ? 0.5 : 0);
 
             const sun = s.eaten[p], leaves = s.eaten[p + 1], meat = s.eaten[p + 2];
             if (sun > leaves && sun > meat) sunFeeders++;
@@ -178,7 +177,7 @@ export class SnapshotWriter {
             out.set(s.corpseBody.subarray(c * BODY_SHAPE, (c + 1) * BODY_SHAPE), o + 16);
             // how fresh it is, and how much of it still shows: the last bit sinks into the ground
             out[o + 25] = s.meat[c] / s.corpseMeat[c];
-            out[o + 30] = out[o + 31] = 0;
+            out[o + 31] = 0;
             out[o + 27] = Math.min(1, s.meat[c] / Math.min(6, s.corpseMeat[c] * 0.5));
         }
 

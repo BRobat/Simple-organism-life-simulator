@@ -76,7 +76,8 @@ export default class Preview {
             this.plants.setSnapshot(new Float32Array(PLANT_STRIDE), 0)
             // fins and a tail make it longer
             size = traits.radius * (3 + 2 * traits.swim)
-            this.middle = inWater ? 0 : traits.radius * 0.9
+            // some sit up
+            this.middle = inWater ? 0 : traits.radius * (0.9 + 0.4 * traits.upright)
             this.distance = 2.6 * size ** 0.6 * 0.375 ** 0.4
         }
         this.floor.visible = !inWater

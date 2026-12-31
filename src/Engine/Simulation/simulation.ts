@@ -987,7 +987,7 @@ export class Simulation {
     /** Share of a plant's leaves that an animal can get at. Climbers get to the top of trees. */
     private withinReach(i: number, j: number): number {
         const t = this.traits, tall = t.tall[j] * this.growth[j];
-        const reach = 2.6 * t.radius[i] * this.growth[i] + 0.35 * (t.maxSlope[i] - 0.3) + 0.08 * t.grasp[i]
+        const reach = (2.6 + t.upright[i]) * t.radius[i] * this.growth[i] + 0.35 * (t.maxSlope[i] - 0.3) + 0.08 * t.grasp[i]
             + (this.wields(i, Item.STICK) ? STICK_REACH * this.skill(i) : 0);
         return reach >= tall ? 1 : Math.max(0.04, (reach / tall) ** 2);
     }

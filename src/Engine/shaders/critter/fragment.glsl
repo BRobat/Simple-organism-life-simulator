@@ -51,7 +51,7 @@ void main() {
         color = vec3(0.2, 0.11, 0.05);
     } else if (part == 13) {
         color = vec3(0.75, 0.7, 0.58);
-    } else if (part == 10 || part == 3 || part == 5 || part == 7) {
+    } else if (part == 3 || part == 5 || part == 7) {
         color = mix(skin, dark, 0.4);
     }
 

@@ -67,7 +67,8 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 
 ### Tools
 
-- `hands` lets a critter hold one thing, `brain` lets it find out what the thing is for. Fins and armor make hands clumsy.
+- `hands` lets a critter hold one thing, `brain` lets it find out what the thing is for. Hands are the front legs, and fins and armor make them clumsy.
+- `upright` is walking on the hind legs. It frees the hands, sees further and reaches higher, but is slower, climbs worse and shows the belly. Hands are only good with it, so the two tend to evolve together.
 - Stones lie in the mountains and at volcanoes, sticks fall from trees, bones are left by carcasses. They run out where they are used a lot, wear out and rot.
 - A stone takes away armor (animals and cacti), a stick reaches into trees, a bone hits harder.
 - What a critter knows is not inherited. It is found out by trying (`use`) or seen from a neighbour who is doing it (`think`).

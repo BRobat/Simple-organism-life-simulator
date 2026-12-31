@@ -6,7 +6,7 @@ import type { Simulation } from './simulation.ts';
 export type Bodies = Pick<Simulation, 'genes' | 'traits' | 'x' | 'y' | 'z' | 'growth' | 'hp' | 'energy' | 'ripe' | 'uid' | 'activity' | 'inWater'>;
 
 /** Floats that describe how a critter's body looks. */
-export const BODY_SHAPE = 14;
+export const BODY_SHAPE = 15;
 
 const share = (value: number, from: number, to: number) => Math.max(0, Math.min(1, (value - from) / (to - from)));
 
@@ -28,6 +28,7 @@ export function writeBody(s: Bodies, i: number, out: Float32Array, o: number): v
     // 11 is for the snapshot: what it is doing
     out[o + 12] = traits.grasp[i];
     out[o + 13] = share(traits.wits[i], 0.15, 0.6);
+    out[o + 14] = traits.upright[i];
 }
 
 /** Floats per plant: place and radius, color and state, and what it looks like. */

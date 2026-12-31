@@ -11,7 +11,7 @@ attribute vec4 aHeading;  // direction, hop phase
 attribute vec4 aColor;    // rgb, state bits
 attribute vec4 aTraits;   // swimming, armor, diet, photosynthesis
 attribute vec4 aBody;     // walking, climbing, attack, vision
-attribute vec4 aHands;    // how well it holds things, brain, what it holds, whether it is using it
+attribute vec4 aHands;    // how well it holds things, brain, how far it sits up, what it holds with 0.5 more while using it
 attribute vec4 aLook;     // growth, fullness, individual number 0 to 1, activity. Corpses: freshness and what still shows
 
 uniform float uBlend;     // 0 at the previous snapshot, 1 at the current one
@@ -46,6 +46,11 @@ mat3 turnX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0
 mat3 turnY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
 mat3 turnZ(float a) { float c = cos(a), s = sin(a); return mat3(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }
 
+// Front legs that are off the ground, relative to a body that sits up. The right one holds things.
+float armAngle(float side, float rear, float full, float strike, float stride) {
+    return rear - (side > 0.0 ? mix(0.5, 1.15, full) - strike : 0.5) - 0.25 * stride * side;
+}
+
 void main() {
     float state = aColor.w;
     float water = bit(state, 1.0);
@@ -75,6 +80,11 @@ void main() {
     body.xy *= 1.0 + 0.03 * breath;
     float legLength = (0.42 + 0.5 * walking) * (1.0 - 0.55 * swim) * (1.0 - 0.3 * baby);
     float crouch = asleep * (1.0 - water) * 0.75;
+    // Hands are front legs that have better things to do than walk. On all fours one of them is lifted to hold something.
+    float held = floor(aHands.w + 0.01);
+    float full = step(0.5, held);
+    float rear = 0.95 * smoothstep(0.08, 0.9, aHands.z) * land * (1.0 - asleep) * (1.0 - 0.6 * feeding);
+    float strike = step(0.25, aHands.w - held) * full * sin(uTime * 14.0) * 0.6;
     float headSize = 0.5 + 0.13 * baby + 0.07 * diet + 0.1 * aHands.y;
 
     // the body is narrow at the hips, and what grows on it has to follow
@@ -141,7 +151,8 @@ void main() {
         // nose to the ground when eating, looking around when idle
         float nod = feeding * land * (0.75 + 0.18 * sin(uTime * 7.0 + own)) + asleep * 0.35 - 0.12 * stride * land;
         float look = (1.0 - moving) * (1.0 - asleep) * (1.0 - feeding) * alive * 0.45 * sin(uTime * 0.6 + own) * sin(uTime * 0.23 + own * 2.0);
-        mat3 pose = turnY(look) * turnX(nod);
+        // the head stays level when the body sits up
+        mat3 pose = turnX(rear) * turnY(look) * turnX(nod);
         p = pose * p;
         n = pose * n;
         p += vec3(0.0, mix(0.42, 0.12, swim) - nod * 0.35, body.z * 0.86 + 0.12 + nod * 0.1);
@@ -156,7 +167,10 @@ void main() {
         float swing = front * stride * 0.75 * land + water * swim * 0.5 * sin(uTime * 5.0 + own + front);
         // in the air the legs are tucked in, asleep they are folded away
         float tuck = land * moving * hop * 0.35 + crouch * 1.2 * -front + corpse * 0.3 * front;
-        mat3 hip = turnX(swing + tuck * front) * turnZ(aSide * (0.12 + 0.9 * swim));
+        float arm = front > 0.0 ? max(smoothstep(0.0, 0.3, rear), full * step(0.0, aSide)) : 0.0;
+        p.xz *= 1.0 - 0.25 * arm;
+        p.y *= 1.0 - 0.1 * arm;
+        mat3 hip = turnX(mix(swing + tuck * front, armAngle(aSide, rear, full, strike, stride), arm)) * turnZ(aSide * (0.12 + 0.9 * swim));
         p = hip * p + vec3(aSide * body.x * 0.62, -body.y * 0.35, front * body.z * 0.5);
         n = hip * n;
     } else if (part == 6) {
@@ -166,7 +180,8 @@ void main() {
         p = vec3(p.xy * mix(0.17, 0.27, swim), p.z * size);
         p.y += (1.0 - swim) * (0.75 * t * t - 0.5 * corpse * t) * size;
         p.x += sin(uTime * 3.2 + own - t * 2.0) * 0.22 * t * t * alive * (1.0 - 0.7 * asleep) * (1.0 - swim);
-        p += vec3(0.0, 0.03 - 0.1 * (1.0 - swim), -body.z * 0.88);
+        p = turnX(rear) * p + vec3(0.0, 0.03 - 0.1 * (1.0 - swim), -body.z * 0.88);
+        n = turnX(rear) * n;
     } else if (part == 7) {
         grow = step(0.05, swim);
         p *= swim * (aBase.z < -0.5 ? 0.85 : 0.75);
@@ -180,32 +195,26 @@ void main() {
         p = mix(p, fold, asleep * 0.8) * size;
         p.xz += along * along * 0.09 * vec2(sin(uTime * 1.8 + aSide + own), cos(uTime * 1.5 + aSide)) * alive;
         p += base * body * 0.96;
-    } else if (part >= 10) {
-        // arms at the chest. The right one swings its tool
-        float right = part == 10 ? step(0.0, aSide) : 1.0;
-        float arm = smoothstep(0.02, 0.35, aHands.x), full = step(0.5, aHands.z) * right;
-        float swing = aHands.w * right * sin(uTime * 14.0) * 0.6;
-        float reach = 0.34 + 0.22 * arm;
-        float raise = mix(0.5 + 0.25 * stride * aSide, 1.55, full) + swing + 0.12 * breath;
-        mat3 pose = turnX(-raise) * turnZ((part == 10 ? aSide : 1.0) * 0.25);
-        vec3 shoulder = vec3((part == 10 ? aSide : 1.0) * body.x * 0.62, body.y * 0.12, body.z * 0.62);
-        if (part == 10) {
-            along = -p.y;
-            grow = step(0.05, arm);
-            p = vec3(p.x * 0.085, p.y * reach, p.z * 0.085);
-        } else {
-            grow = step(abs(aHands.z - float(part) + 10.0), 0.5) * step(0.05, arm);
-            // held upright in the hand
-            float size = part == 11 ? 0.75 : part == 12 ? 1.5 : 1.15;
-            p = turnX(raise * 0.75) * ((p - vec3(0.0, 0.2, 0.0)) * size) + vec3(0.0, -reach, 0.0);
-            n = turnX(raise * 0.75) * n;
-        }
-        p = pose * p + shoulder;
-        n = pose * n;
+    } else if (part >= 11) {
+        // what it holds stands upright in its right front paw
+        grow = step(abs(held - float(part) + 10.0), 0.5);
+        float size = part == 11 ? 0.75 : part == 12 ? 1.5 : 1.15;
+        mat3 tilt = turnX(rear + 0.35 + strike);
+        p = tilt * ((p - vec3(0.0, 0.2, 0.0)) * size);
+        n = tilt * n;
+        p += turnX(armAngle(1.0, rear, full, strike, stride)) * turnZ(0.12) * vec3(0.0, -legLength * 0.9, 0.0)
+            + vec3(body.x * 0.62, -body.y * 0.35, body.z * 0.5);
     } else {
         grow = step(0.12, armor);
         float size = smoothstep(0.1, 0.65, armor);
         p = p * vec3(0.17, 0.42, 0.17) * size + base * body * 0.97;
+    }
+
+    // sitting up, everything but the hind legs turns around the hips
+    if (part != 5 || aBase.z > 0.0) {
+        vec3 hips = vec3(0.0, -body.y * 0.35, -body.z * 0.5);
+        p = turnX(-rear) * (p - hips) + hips;
+        n = turnX(-rear) * n;
     }
 
     // the whole spine swings when swimming

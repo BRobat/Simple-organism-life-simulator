@@ -63,7 +63,7 @@ test('no gene is free: raising any body gene makes something better and somethin
     const bad: TraitName[] = ['upkeep'];
     const others = ['size', 'diet', 'lifespan', 'fertility', 'immunity'] as const;
     const cases = [
-        ...[...BUDGETED, ...others].map((name) => ({ name, roots: 0.1 })),
+        ...[...BUDGETED, ...others, 'upright' as const].map((name) => ({ name, roots: 0.1 })),
         // legs and eyes are the exception: no use at all to a plant
         ...[...PLANT_BUDGETED, ...others].filter((name) => name !== 'speed' && name !== 'vision').map((name) => ({ name, roots: 0.8 })),
     ];
@@ -567,10 +567,10 @@ test('animals carry the seeds of the fruit they eat', () => {
     s.release('plants', at, 0.8, 12);
     const parents = Array.from(s.alive.subarray(0, s.population));
     s.release('plantEaters', at, 0.8, 20);
-    // or one of their own children may take root
-    for (const i of s.alive.subarray(12, s.population)) s.genes[i * GENE_COUNT + G.roots] = 0;
     for (let tick = 0; tick < 1500; tick++) {
         for (const i of parents) { t.litter[i] = 0; t.lifespan[i] = 1e6; s.hp[i] = t.maxHp[i]; s.ripe[i] = 20; }
+        // or one of the animals' own children may take root
+        for (const i of s.alive.subarray(0, s.population)) if (!t.rooted[i]) s.genes[i * GENE_COUNT + G.roots] = 0;
         s.step();
     }
     const sprouts = Array.from(s.alive.subarray(0, s.population)).filter((i) => t.rooted[i] && !parents.includes(i));
@@ -620,7 +620,7 @@ test('stones, sticks and bones lie on dry ground and never run over', () => {
 
 test('a tool helps only those who hold it and know what it is for', () => {
     const s = new Simulation(settings({ organisms: 0, plants: 0 })), at = lowland(s);
-    s.release('design', at, 0.5, 1, 0, genome({ hands: 0.9, swimming: 0, armor: 0 }));
+    s.release('design', at, 0.5, 1, 0, genome({ hands: 0.9, upright: 0.9, swimming: 0, armor: 0 }));
     s.release('design', at, 0.5, 1, 0, genome({ armor: 1, hands: 0, brain: 0 }));
     s.release('design', at, 0.5, 1, 0, genome({ roots: 0.9, height: 1, size: 0.9, swimming: 0, climbing: 0, attack: 0, armor: 0, fruit: 0, poison: 0 }));
     const [user, turtle, tree] = s.alive, inside = s as unknown as Record<'armorAgainst' | 'withinReach' | 'menace', (i: number, j?: number) => number>;

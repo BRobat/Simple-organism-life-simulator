@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 /** Parts of the body. The vertex shader poses each one according to the critter's traits. */
-export const Part = { BODY: 0, HEAD: 1, EYE: 2, EAR: 3, HORN: 4, LEG: 5, TAIL: 6, FIN: 7, LEAF: 8, SPIKE: 9, ARM: 10, STONE: 11, STICK: 12, BONE: 13 } as const
+export const Part = { BODY: 0, HEAD: 1, EYE: 2, EAR: 3, HORN: 4, LEG: 5, TAIL: 6, FIN: 7, LEAF: 8, SPIKE: 9, STONE: 11, STICK: 12, BONE: 13 } as const
 
 /** How finely each part is built. */
 interface Detail {
@@ -57,8 +57,7 @@ export function createCritterGeometry(detail: Detail): THREE.InstancedBufferGeom
         for (const front of [-1, 1]) add(leg(detail), Part.LEG, side, [side, 0, front])
     }
 
-    // arms, and whatever is in the right hand
-    for (const side of [-1, 1]) add(leg(detail), Part.ARM, side)
+    // whatever it holds in its right front paw
     const near = detail.eye !== undefined
     add(stone(), Part.STONE)
     add(stick(near ? 5 : 3), Part.STICK)
