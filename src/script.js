@@ -176,7 +176,7 @@ byId('restartAction').addEventListener('click', () => {
 
 // --- Live info ---
 
-const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting', 'growing', 'dormant', 'on a raid']
+const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting', 'growing', 'dormant', 'on a raid', 'milking']
 const PLANTS = { herb: 'herb or bush', tree: 'tree', cactus: 'cactus', seaweed: 'seaweed', mushroom: 'mushroom', trap: 'meat-eating plant' }
 const TOOLS_HELD = ['nothing', 'a stone', 'a stick', 'a bone', 'coal', 'copper ore', 'a copper axe']
 const TRICKS = ['cracking armor', 'reaching high', 'clubbing', 'making fire', 'mining', 'smelting', 'windmills', 'steam engines']
@@ -264,6 +264,8 @@ const worldRows = () => {
         row('ideas copied', stats.copied),
         row('meals shared', stats.gifts),
         row('seeds planted', stats.planted),
+        row('of those, in fields', stats.fields),
+        row('milk', Math.round(stats.milked)),
         title('War'),
         ...stats.wars.slice(0, 4).map(([a, b]) => row(`${peopleName((a + 0.5) / PEOPLES)} and ${peopleName((b + 0.5) / PEOPLES)}`, 'at war')),
         ...(stats.wars.length > 4 ? [row('more wars', stats.wars.length - 4)] : []),

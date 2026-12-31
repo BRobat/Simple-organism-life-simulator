@@ -119,6 +119,7 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
     const slow = g('lifespan');
     const fertility = g('fertility');
     const immunity = g('immunity');
+    // half a root holds you back and does not feed you yet: hard to cross in either direction
     const roots = g('roots');
     const hands = g('hands') * share;
     const brain = g('brain') * share;
@@ -137,18 +138,20 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
         mass,
         maxHp: (25 + 75 * size) * (1 + 0.3 * shell),
         maxEnergy: 15 + 55 * mass,
-        walkSpeed: (0.011 + 0.034 * speed) * (1 - 0.6 * swimming) * (1 - 0.35 * shell) * (1 - 0.25 * size) * (1 - 0.45 * leaves) * (1 - 1.2 * roots) * (1 - 0.2 * upright) * vigor,
-        swimSpeed: (0.004 + 0.042 * swim) * (0.65 + 0.5 * speed) * (1 - 0.3 * leaves) * (1 - 1.2 * roots) * vigor,
+        walkSpeed: (0.011 + 0.034 * speed) * (1 - 0.6 * swimming) * (1 - 0.35 * shell) * (1 - 0.25 * size) * (1 - 0.45 * leaves) * (1 - 1.8 * roots) * (1 - 0.2 * upright) * vigor,
+        swimSpeed: (0.004 + 0.042 * swim) * (0.65 + 0.5 * speed) * (1 - 0.3 * leaves) * (1 - 1.8 * roots) * vigor,
         swim,
         maxSlope: 0.3 + 1.7 * grip * (1 - 0.25 * upright),
-        damage: (1.5 + 24 * attack) * (0.5 + 0.8 * size),
+        // meat eaters have the jaws for it
+        damage: (1.5 + 24 * attack) * (0.5 + 0.8 * size) * (1 + 0.7 * diet ** 2),
         armor: 0.8 * shell * (1 - 0.25 * upright),
         vision: Math.min(MAX_VISION, (0.4 + (MAX_VISION - 0.4) * eyes) * (1 + 0.25 * upright)),
         photoGain: leaves * (1 - 0.6 * shell) * (1 - 0.4 * attack) * (1 - 0.5 * diet),
-        plantGain: (1 - diet) ** 1.7 * (1 - 0.5 * attack) * (1 - 0.7 * leaves),
-        meatGain: diet ** 1.7 * (1 - 0.95 * leaves),
+        plantGain: (1 - diet) ** 1.4 * (1 - 0.5 * attack) * (1 - 0.7 * leaves),
+        meatGain: diet ** 1.4 * (1 - 0.95 * leaves),
         pace,
-        upkeep: mass ** HEAT_LOSS * pace * (0.4 + 0.45 * speed + 0.3 * swimming + 0.3 * climbing + 0.4 * attack
+        // and they can wait for the next meal
+        upkeep: (1 - 0.25 * diet ** 2) * mass ** HEAT_LOSS * pace * (0.4 + 0.45 * speed + 0.3 * swimming + 0.3 * climbing + 0.4 * attack
             + 0.35 * shell + 0.2 * eyes + 0.2 * leaves + 0.35 * immunity + 0.1 * hands + 0.25 * brain),
         resistance: immunity,
         appetite: mass ** 0.75 * pace,
@@ -184,6 +187,8 @@ function expressRooted(genes: ArrayLike<number>, offset: number): Traits {
     const tall = 0.05 + 0.05 * size + 0.95 * wood ** 1.6 * (0.55 + 0.45 * size);
     const mass = area * (0.6 + 0.4 * leaves) + 1.8 * tall * wood;
     const pace = 1.35 - 0.7 * slow;
+    // shallow roots feed no crown, so whoever has only just taken root has a hard time
+    const roots = (g('roots') - ROOTED) / (1 - ROOTED), fed = 0.2 + 0.8 * Math.min(1, roots / 0.4);
 
     return {
         radius, mass, pace, swim, tall, poison,
@@ -193,9 +198,9 @@ function expressRooted(genes: ArrayLike<number>, offset: number): Traits {
         damage: attack > 0.25 ? 2 + 26 * attack : 0,
         armor: 0.85 * shell,
         vision: 0,
-        photoGain: leaves * (1 - 0.35 * shell) * (1 - 0.35 * attack) * (1 - 0.6 * diet),
+        photoGain: fed * leaves * (1 - 0.35 * shell) * (1 - 0.35 * attack) * (1 - 0.6 * diet),
         plantGain: 0,
-        meatGain: diet ** 1.7 * (1 - 0.9 * leaves),
+        meatGain: fed * diet ** 1.7 * (1 - 0.9 * leaves),
         upkeep: pace * (area * (0.12 + 0.18 * leaves + 0.2 * shell + 0.25 * grip + 0.3 * swim + 0.45 * attack + 0.3 * poison + 0.35 * idle
             + 0.1 * g('immunity')) + 0.5 * tall * wood),
         appetite: area ** 0.75 * pace,
@@ -204,7 +209,7 @@ function expressRooted(genes: ArrayLike<number>, offset: number): Traits {
         litter: 1 + Math.floor(fertility * 4.999),
         birthSize: 0.3 - 0.15 * fertility,
         rooted: 1,
-        roots: (g('roots') - ROOTED) / (1 - ROOTED),
+        roots,
         drought: shell,
         hardy: Math.min(1, grip * 1.3),
         fruit: fruit > 0.15 ? 26 * fruit * (0.4 + 0.6 * area) : 0,
@@ -275,32 +280,10 @@ export function inherit(random: Random, genes: Float32Array, a: number, b: numbe
         let value = genes[parent + g];
         // markers drift slowly, so that relatives keep recognising each other for many generations
         if (g >= FIRST_MARKER) value += random.normal() * 0.008;
+        // so does what a body is at bottom: a family has to live through every step between animal and plant
+        else if (g === G.roots) value += random.normal() * 0.008;
         else if (random.next() < 0.02) value += random.normal() * 0.18;
         else value += random.normal() * 0.02;
         out[child + g] = value < 0 ? -value : value > 1 ? 2 - value : value;
-    }
-    const was = genes[a + G.roots] > ROOTED, is = out[child + G.roots] > ROOTED;
-    if (was !== is) transform(random, out, child, is);
-}
-
-/** Few children of plants that lose their roots manage to stand up. */
-const STANDS_UP = 0.1;
-
-/**
- * Taking root, or getting up again, is a new way of life. Legs and eyes wither in someone who never moves,
- * and what only plants use has been drifting in animals and starts small.
- */
-function transform(random: Random, genes: Float32Array, o: number, rooted: boolean): void {
-    const between = (from: number, to: number) => from + (to - from) * random.next();
-    if (rooted) {
-        genes[o + G.roots] = between(0.6, 0.8);
-        for (const name of ['speed', 'vision', 'aggression', 'hands', 'upright', 'brain'] as const) genes[o + G[name]] *= 0.15;
-        for (const name of ['height', 'fruit', 'poison', 'attack'] as const) genes[o + G[name]] **= 2;
-    } else if (random.next() < STANDS_UP) {
-        genes[o + G.roots] = between(0.1, 0.35);
-        for (const name of ['speed', 'vision'] as const) genes[o + G[name]] = between(0.3, 0.7);
-        for (const name of ['hands', 'upright', 'brain'] as const) genes[o + G[name]] = between(0, 0.3);
-    } else {
-        genes[o + G.roots] = between(ROOTED + 0.01, ROOTED + 0.1);
     }
 }

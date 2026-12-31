@@ -196,6 +196,10 @@ const PLAGUE = 0.0006;         // chance per look around to fall ill where the f
 const BARREN = 6;              // that many times longer between broods there. It hardly matters while the place is half clean
 const MANURE = 0.1;            // soil out of filth
 const SQUALOR = 0.1;           // health lost per tick for everything above 1, the weakest first
+const FIELD = 1;               // how far around a home seeds are sown
+const MILK = 0.9;              // energy per tick, next to 0.9 for leaves and 2.2 for meat
+const MILK_YIELD = 0.8;        // and what is left of it in who drinks it
+const MILK_LEFT = 0.4;         // share of its energy below which an animal gives none
 const SWEEPS = 0.03;           // share of it that the cleanest dig in per look around
 
 // War. A grudge grows with everything one people suffers from another, and fades when nothing happens.
@@ -220,7 +224,7 @@ const ATTACK_COOLDOWN = 12;
 const ALARM_TICKS = 45;
 const EFFECT_TICKS = 10;
 
-export const Activity = { REST: 0, WANDER: 1, GRAZE: 2, HUNT: 3, FEED: 4, FLEE: 5, FIGHT: 6, GROW: 7, DORMANT: 8, RAID: 9 } as const;
+export const Activity = { REST: 0, WANDER: 1, GRAZE: 2, HUNT: 3, FEED: 4, FLEE: 5, FIGHT: 6, GROW: 7, DORMANT: 8, RAID: 9, TEND: 10 } as const;
 export const Effect = { NONE: 0, ATTACK: 1, HURT: 2, BIRTH: 3 } as const;
 export const CAUSES = ['hunger', 'age', 'killed', 'drowned', 'driedOut', 'disease', 'burned', 'meteorite'] as const;
 const Cause = { HUNGER: 0, AGE: 1, KILLED: 2, DROWNED: 3, DRIED: 4, DISEASE: 5, BURNED: 6, METEORITE: 7 } as const;
@@ -365,6 +369,10 @@ export class Simulation {
     copied = 0;
     gifts = 0;
     planted = 0;
+    /** Of those, how many near a home. */
+    fields = 0;
+    /** Energy milked from living animals. */
+    milked = 0;
     /** Uses found out alone, and seen from others. */
     discoveries = 0;
     lessons = 0;
@@ -374,6 +382,10 @@ export class Simulation {
     readonly ripe: Float32Array;
     /** The seed an animal has eaten: ticks until it drops, and its genes. */
     private readonly carried: Int16Array;
+    /** How much fruit the plant bore that a carried seed is from. */
+    private readonly seedWorth: Float32Array;
+    /** 1 while an animal wants the milk of its target, and not its meat. */
+    private readonly milks: Uint8Array;
     private readonly seeds: Float32Array;
     private readonly seedGeneration: Int32Array;
 
@@ -438,6 +450,7 @@ export class Simulation {
         this.shows = new Uint8Array(n); this.mine = new Int32Array(n).fill(-1);
         this.raid = new Int32Array(n).fill(-1); this.raidUid = new Int32Array(n); this.loot = new Float32Array(n); this.allies = new Uint8Array(n);
         this.items = new Items(Math.ceil(ITEM_DENSITY * 4 * Math.PI * settings.radius ** 2), settings.radius + this.terrain.ceiling + 0.1);
+        this.seedWorth = f(); this.milks = new Uint8Array(n);
         this.ripe = f(); this.carried = new Int16Array(n); this.seeds = f(n * GENE_COUNT); this.seedGeneration = new Int32Array(n);
         this.freeCritters = Int32Array.from({ length: n }, (_, i) => n - 1 - i);
         this.freeCorpses = Int32Array.from({ length: n }, (_, i) => 2 * n - 1 - i);
@@ -554,7 +567,7 @@ export class Simulation {
 
         this.alive[this.population++] = i;
         if (traits.rooted) this.plants++;
-        this.ripe[i] = this.carried[i] = 0;
+        this.ripe[i] = this.carried[i] = this.milks[i] = 0;
         this.holding[i] = this.knows[i] = 0;
         this.home[i] = -1;
         this.shelter[i] = this.guard[i] = 0;
@@ -1081,7 +1094,9 @@ export class Simulation {
                 energy[i] += meal + cooked;
             }
         }
-        const wants = delivers || this.loot[i] > 0 || (kind === Item.COPPER && s.machine[home] === Machine.NONE && s.finished(home) >= 1 && this.habit(i, 'industry') > 0) || (dark && hunger < 0.8) || this.sick[i] > 0 || (hunger > 0.5 && s.store[home] > 4);
+        const planting = this.carried[i] > 0 ? this.habit(i, 'planting') : 0;
+        if (planting > 0 && d > inside && d < FIELD && random.next() < planting && this.roomAt(px, py, pz, ELBOW_ROOM)) this.carried[i] = 1;
+        const wants = delivers || (planting > 0 && d > FIELD * 0.8 && random.next() < planting) || this.loot[i] > 0 || (kind === Item.COPPER && s.machine[home] === Machine.NONE && s.finished(home) >= 1 && this.habit(i, 'industry') > 0) || (dark && hunger < 0.8) || this.sick[i] > 0 || (hunger > 0.5 && s.store[home] > 4);
         return wants && d > inside * 0.6 ? home : -1;
     }
 
@@ -1290,6 +1305,7 @@ export class Simulation {
     private setTarget(i: number, id: number): void {
         this.target[i] = id;
         this.targetUid[i] = id >= 0 ? this.uid[id] : 0;
+        this.milks[i] = 0;
     }
 
     /** Fighting strength right now: how hard it hits times how much it can take. Cached in `strength`. */
@@ -1326,6 +1342,9 @@ export class Simulation {
         let best = -1, bestScore = 0;
         // who fights for its people is not after meat
         let foe = false, allies = 0, party = -1;
+        // a herder lives off the living: it takes milk, stays near and drives hunters away
+        const herding = this.habit(i, 'herding');
+        let milk = false, herdX = 0, herdY = 0, herdZ = 0, herd = 0;
         const nest = this.homeOf(i), atHome = nest >= 0 && (this.structures.x[nest] - px) ** 2 + (this.structures.y[nest] - py) ** 2 + (this.structures.z[nest] - pz) ** 2 < 1;
         const numbers = 1 + ALLIES * Math.min(8, this.allies[i]);
         let mate = -1, mateSq = 0.4 * 0.4;
@@ -1356,7 +1375,7 @@ export class Simulation {
 
                     if (j >= n) {
                         const score = myMeat * (0.3 + hunger) * Math.min(1.5, meat[j - n] / 25) / (d + 0.3);
-                        if (score > bestScore && myMeat > 0.08 && hunger > 0.05) { bestScore = score; best = j; foe = false; }
+                        if (score > bestScore && myMeat > 0.08 && hunger > 0.05) { bestScore = score; best = j; foe = milk = false; }
                         continue;
                     }
 
@@ -1387,7 +1406,7 @@ export class Simulation {
                         if (this.activity[j] === Activity.FIGHT && enemy >= 0 && enemy < n && this.hasTarget(j) && t.rooted[enemy] === 0 && hunger < 0.8
                             && (this.feuds.between(sign, memes[enemy * MEME_COUNT + M.sign]) >= WAR || this.activity[enemy] === Activity.RAID) && this.canReach(i, enemy)) {
                             const score = mind * (0.3 + aggression) * social / (d + 0.4);
-                            if (score > bestScore) { bestScore = score; best = enemy; foe = true; }
+                            if (score > bestScore) { bestScore = score; best = enemy; foe = true; milk = false; }
                         }
                     }
                     // robbers are nobody's guests, even without an old grudge, and the fierce want nobody around their home who is neither family nor friend
@@ -1399,7 +1418,7 @@ export class Simulation {
                         const ours = myMenace * numbers, theirs = this.strength[j] * (1 + ALLIES * Math.min(8, this.allies[j])), chance = ours / (ours + theirs + 1e-3);
                         if (hunger < 0.8 && this.canReach(i, j)) {
                             const score = 1.5 * hate * mind * (0.2 + aggression) * chance * chance / (d + 0.3);
-                            if (score > 0.08 && score > bestScore) { bestScore = score; best = j; foe = true; }
+                            if (score > 0.08 && score > bestScore) { bestScore = score; best = j; foe = true; milk = false; }
                         }
                         if (chance < 0.4) {
                             const w = hate * (0.4 - chance) * (1 - d / vision * 0.5);
@@ -1428,9 +1447,9 @@ export class Simulation {
                             }
                             // packs join a hunt that has started
                             const prey = this.target[j];
-                            if (prey >= 0 && prey < n && myMeat > 0.2 && this.hasTarget(j) && hunger > 0.2) {
+                            if (prey >= 0 && prey < n && this.milks[j] === 0 && myMeat > 0.2 && this.hasTarget(j) && hunger > 0.2) {
                                 const score = myMeat * social * 0.8 / (d + 0.4);
-                                if (score > bestScore) { bestScore = score; best = prey; foe = false; }
+                                if (score > bestScore) { bestScore = score; best = prey; foe = milk = false; }
                             }
                         }
                         continue;
@@ -1439,14 +1458,30 @@ export class Simulation {
                     const odds = myMenace / (myMenace + this.strength[j] + 1e-3);
                     const hunted = this.target[j] === i && this.targetUid[j] === uid[i];
                     if (hunted || (t.meatGain[j] > 0.25 && this.activity[j] === Activity.HUNT && odds < 0.55)) {
-                        const w = (hunted ? 2 : 0.7) * (1 - odds) * (1 - d / vision * 0.5);
+                        // only the shy run from who wants no more than milk
+                        const w = (hunted ? this.milks[j] ? fear : 2 : 0.7) * (1 - odds) * (1 - d / vision * 0.5);
                         fleeX -= dx / d * w; fleeY -= dy / d * w; fleeZ -= dz / d * w;
                         danger += w;
                     }
 
                     // do not chase what cannot be followed
                     if (!this.canReach(i, j)) continue;
+                    if (herding > 0 && !friendly) {
+                        const prey = this.target[j];
+                        if (this.activity[j] === Activity.HUNT && prey >= 0 && prey < n && prey !== i && this.hasTarget(j) && t.meatGain[prey] < 0.3) {
+                            const score = herding * odds * odds * (0.3 + aggression) / (d + 0.4);
+                            if (score > bestScore) { bestScore = score; best = j; foe = true; milk = false; }
+                        } else if (t.meatGain[j] < 0.3 && growth[j] > 0.6) {
+                            herd++;
+                            herdX += dx; herdY += dy; herdZ += dz;
+                            const full = energy[j] / t.maxEnergy[j] - MILK_LEFT;
+                            const score = full <= 0 || hunger < 0.15 ? 0 : 2.5 * herding * hunger * full * (1 - fear * this.strength[j] / (myMenace + this.strength[j] + 1e-3)) / (d + 0.3);
+                            if (score > bestScore) { bestScore = score; best = j; milk = true; foe = false; }
+                        }
+                    }
                     let drive = myMeat * hunger * 1.3 * (0.4 + aggression);
+                    // and it only slaughters where there are many
+                    if (herding > 0) drive *= 1 - 0.9 * herding / (1 + 0.1 * this.kin[j]);
                     // the aggressive also clear rivals off their patch, for no direct gain
                     if (aggression > 0.6 && d < 0.4) drive += (aggression - 0.6) * 0.5;
                     // a common sign keeps the peace, more or less
@@ -1454,7 +1489,7 @@ export class Simulation {
                     if (drive > 0.05) {
                         // herds are harder to attack
                         const score = drive * odds * odds * (0.4 + growth[j] * t.mass[j]) / ((d + 0.3) * (1 + 0.12 * this.kin[j]));
-                        if (score > bestScore) { bestScore = score; best = j; foe = false; }
+                        if (score > bestScore) { bestScore = score; best = j; foe = milk = false; }
                     }
                 }
             }
@@ -1497,7 +1532,7 @@ export class Simulation {
 
         const scared = danger * (0.25 + 1.5 * fear) > 0.45;
         const targeted = this.hasTarget(i) && this.target[i] < n, grazing = targeted && t.rooted[this.target[i]] === 1;
-        const fighting = this.alarm[i] > 0 && targeted && !grazing;
+        const fighting = this.alarm[i] > 0 && targeted && !grazing && this.milks[i] === 0;
         if (scared && !fighting) {
             this.setTarget(i, -1);
             this.alarm[i] = Math.max(this.alarm[i], 10);
@@ -1505,13 +1540,16 @@ export class Simulation {
             throttle = 1;
             activity = Activity.FLEE;
         } else if (fighting || best >= 0) {
-            if (!fighting) this.setTarget(i, best);
+            if (!fighting) {
+                this.setTarget(i, best);
+                if (milk) this.milks[i] = 1;
+            }
             const j = this.target[i];
             const dx = x[j] - px, dy = y[j] - py, dz = z[j] - pz;
             const d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-4;
             wx = dx / d * 2; wy = dy / d * 2; wz = dz / d * 2;
             const reached = d < size + (j < n ? t.radius[j] * growth[j] : 0) + 0.03;
-            activity = j >= n ? Activity.FEED : fighting || foe || myMeat < 0.15 ? Activity.FIGHT : Activity.HUNT;
+            activity = j >= n ? Activity.FEED : this.milks[i] ? Activity.TEND : fighting || foe || myMeat < 0.15 ? Activity.FIGHT : Activity.HUNT;
             throttle = reached ? 0 : j >= n ? 0.7 : 1;
         } else {
             // plants do not run away, so there is no need to look for another one before this one is gone
@@ -1606,7 +1644,7 @@ export class Simulation {
             if (hunger < 0.65) {
                 this.shapeLand(i, hx, hy, hz);
                 // what is swept away ends up on the fields
-                const swept = filth * SWEEPS * this.habit(i, 'cleanliness');
+                const swept = filth * SWEEPS * Math.max(this.habit(i, 'cleanliness'), this.habit(i, 'planting'));
                 this.filth[patch] -= swept;
                 this.soil[patch] = Math.min(2, this.soil[patch] + swept * MANURE);
             }
@@ -1642,6 +1680,10 @@ export class Simulation {
             }
         }
 
+        if (herd > 0 && (activity === Activity.WANDER || activity === Activity.REST || activity === Activity.GRAZE)) {
+            const w = herding * 0.8 / (herd * vision);
+            wx += herdX * w; wy += herdY * w; wz += herdZ * w;
+        }
         if (kin > 0) {
             const w = (social * 2 - 1) * 0.9 / (kin * vision);
             wx += kinX * w; wy += kinY * w; wz += kinZ * w;
@@ -1764,7 +1806,11 @@ export class Simulation {
         if (this.cooldown[i] > 0) this.cooldown[i] -= pace;
         if (this.target[i] >= 0) e = this.engage(i, e, appetite);
         e -= this.move(i, body);
-        if (this.carried[i] > 0 && --this.carried[i] === 0) e -= this.sow(i, e);
+        if (this.carried[i] > 0 && --this.carried[i] === 0) {
+            // the keener a planter is, the longer it holds on to a seed until it is home
+            if (this.home[i] >= 0 && !this.inField(i) && this.random.next() < 1 - (1 - this.habit(i, 'planting')) ** 4) this.carried[i] = 20;
+            else e -= this.sow(i, e);
+        }
 
         if (this.sick[i] !== 0) {
             if (this.sick[i] < 0) this.sick[i]++;
@@ -1843,6 +1889,14 @@ export class Simulation {
 
         if (t.rooted[j] === 1) return e < t.maxEnergy[i] ? e + this.graze(i, j, appetite) : e;
 
+        if (this.milks[i] === 1) {
+            // hands help, and there is only as much as the animal can spare
+            const taken = Math.max(0, Math.min(MILK * appetite * (0.4 + 0.6 * t.grasp[i]), this.energy[j] - MILK_LEFT * t.maxEnergy[j], t.maxEnergy[i] - e));
+            this.energy[j] -= taken;
+            this.milked += taken;
+            this.eaten[i * 3 + 2] += taken * MILK_YIELD;
+            return e + taken * MILK_YIELD;
+        }
         if (this.cooldown[i] > 0 || this.hp[j] <= 0) return e;
         this.cooldown[i] = ATTACK_COOLDOWN;
         this.show(i, Effect.ATTACK);
@@ -1880,7 +1934,10 @@ export class Simulation {
             // fruit are easy to eat, even for those who live off meat, and there are seeds in them
             const bite = Math.min(ripe[j], FEED_RATE * appetite * (1 + 0.5 * t.grasp[i])), gain = bite * Math.max(t.plantGain[i], 0.4 * t.meatGain[i]);
             ripe[j] -= bite;
-            if (this.carried[i] === 0 && this.random.next() < 0.08 + 0.25 * this.habit(i, 'planting')) {
+            // a planter gives up a seed for that of a plant that bears more
+            const planting = this.habit(i, 'planting'), worth = t.fruit[j] * (1 - t.poison[j]);
+            if (this.carried[i] === 0 ? this.random.next() < 0.08 + 0.25 * planting : worth > this.seedWorth[i] && this.random.next() < 0.25 * planting) {
+                this.seedWorth[i] = worth;
                 this.carried[i] = 100 + this.random.next() * SEED_LIFE;
                 this.seedGeneration[i] = this.generation[j] + 1;
                 this.seeds.set(this.genes.subarray(j * GENE_COUNT, (j + 1) * GENE_COUNT), i * GENE_COUNT);
@@ -2067,6 +2124,14 @@ export class Simulation {
         return e;
     }
 
+    /** Whether it stands next to its home, but not in it. */
+    private inField(i: number): boolean {
+        const { structures: s } = this, home = this.homeOf(i);
+        if (home < 0) return false;
+        const d = Math.sqrt((s.x[home] - this.x[i]) ** 2 + (s.y[home] - this.y[i]) ** 2 + (s.z[home] - this.z[i]) ** 2);
+        return d < FIELD && d > s.qualities(home).inside;
+    }
+
     /** An animal gets rid of a seed it has eaten, with something to grow on. Planters add some
      * of their own energy, which is what this returns. */
     private sow(i: number, e: number): number {
@@ -2083,6 +2148,7 @@ export class Simulation {
         const extra = Math.max(0, Math.min(0.15 * care * e, this.traits.maxEnergy[child] - this.energy[child]));
         this.energy[child] += extra;
         this.planted++;
+        if (this.inField(i)) this.fields++;
         return extra;
     }
 

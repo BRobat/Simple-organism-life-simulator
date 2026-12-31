@@ -64,7 +64,7 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - Everything dead, and droppings, become `litter`, which rots into `soil`. Mushrooms live off litter and speed that up.
 - Grazers strip grown plants down to a stump that grows back. Sprouts are eaten whole. Height, thorns and poison protect; climbers and big animals reach further, `immunity` helps against poison.
 - Animals that eat fruit drop the seeds somewhere else.
-- Some roots already help sun feeders that rest, which is how animals become plants. Few plants find the way back.
+- Some roots already help sun feeders that rest, which is how animals become plants. It is rare, in both directions, because the way there is hard: half a root slows an animal down, shallow roots hardly feed a plant, and the gene changes in small steps.
 - Plants live in strides of 16 ticks, which makes them about ten times cheaper than animals.
 
 ### Tools
@@ -108,6 +108,12 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - Every animal leaves `filth` on its patch of soil, the heavier the more, and so do carcasses. It fades in a few minutes, twice as fast where it rains and four times in the sea. 1 is what makes a place unhealthy.
 - It keeps planets from filling up to the limit in the settings: broods take longer (7 times at 1, hardly at a half), wounds heal slower, disease breaks out by itself and spreads faster. Above 1 it also wears down health, which the young survive least. Animals steer away from it.
 - `cleanliness` makes them sweep it into the soil around them, so a clean village can be denser than a herd.
+
+### Farming and herding
+
+- Nobody is a farmer or a herder. Both are habits (`planting`, `herding`) that bend what everybody does anyway, and they spread only when those who have them do well.
+- Seeds travel in whoever eats fruit. The keener on `planting`, the longer an animal holds on to a seed until it is next to its home, the more often it swaps it for one of a plant that bears more, and the more filth it turns into soil. Fields and better crops are what comes out of that.
+- `herding` makes an animal drink the milk of others and not kill them, stay near them, drive off their hunters and slaughter only out of large herds. Milk is energy the other one loses. The shy run away from it, so tameness has to evolve.
 
 ### War
 

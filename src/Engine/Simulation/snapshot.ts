@@ -63,6 +63,8 @@ export interface Stats {
     copied: number;
     gifts: number;
     planted: number;
+    fields: number;
+    milked: number;
     /** Animals that hold something, and how many know each skill: the use of a stone, a stick and a bone, fire, mining, smelting, mills and steam. */
     holding: number;
     knowing: number[];
@@ -257,7 +259,7 @@ export class SnapshotWriter {
                 peoples, customs: customs.map((sum, m) => carriers[m] ? sum / carriers[m] : 0), carriers,
                 filth: filth / Math.max(1, s.animals), wars: s.feuds.wars(peoples), fallen: s.fallen, raids: s.raids, razed: s.razed,
                 huts: s.structures.count, houses, atHome, inStore, earth: s.earth,
-                ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted,
+                ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted, fields: s.fields, milked: s.milked,
                 holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: Array.from(s.items.counts.subarray(1)),
                 fires, fuel, burntDown: s.burntDown, mills: machines[1], engines: machines[2], smog: s.smog, mined: s.mined, smelted: s.smelted, copper,
                 sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.disasters.eruptions, impacts: s.disasters.impacts,

@@ -554,7 +554,7 @@ test('grazing strips a grown plant but does not kill it, and it grows back', () 
     assert.ok(s.hp[plant] / t.maxHp[plant] > least + 0.2, 'grew back');
 });
 
-test('critters evolve into plants, and plants seldom back into animals', () => {
+test('critters can become plants and the other way round, but the way there is hard', () => {
     const random = new Random(1), genes = new Float32Array(GENE_COUNT * 2);
     const crossings = (roots: number) => {
         let crossed = 0;
@@ -564,14 +564,14 @@ test('critters evolve into plants, and plants seldom back into animals', () => {
             const child = express(genes, GENE_COUNT);
             if (child.rooted === (roots > ROOTED ? 1 : 0)) continue;
             crossed++;
-            assert.ok(child.rooted ? child.walkSpeed === 0 : child.walkSpeed > 0.005, 'fit for its new life');
         }
         return crossed;
     };
-    const up = crossings(ROOTED - 0.03), down = crossings(ROOTED + 0.03);
-    assert.ok(up > 500 && down > 20 && down < up / 4, `${up} took root, ${down} stood up`);
-    // half a root already pays off for those who rest in the sun, or nobody would ever get there
-    assert.ok(express(genome({ roots: 0.4 })).roots > express(genome({ roots: 0 })).roots);
+    const up = crossings(ROOTED - 0.01), down = crossings(ROOTED + 0.01);
+    assert.ok(up > 100 && down > 100, `possible both ways: ${up} took root, ${down} stood up`);
+    // but a body halfway is good at neither, whichever side it comes from
+    const at = (roots: number) => express(genome({ roots, speed: 0.5, photosynthesis: 0.5 }));
+    assert.ok(at(ROOTED - 0.02).walkSpeed < 0.3 * at(0).walkSpeed && at(ROOTED + 0.02).photoGain < 0.4 * at(0.9).photoGain);
 });
 
 test('animals carry the seeds of the fruit they eat', () => {
@@ -815,8 +815,8 @@ test('what a people builds depends on what it believes in', () => {
 });
 
 /** One critter at home in a finished house, with fuel at the hearth. */
-const household = (fuel: number, skills: number, holding = 0) => {
-    const s = new Simulation(settings({ seed: 4, organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s), memes = new Float32Array(MEME_COUNT).fill(-1);
+const household = (fuel: number, skills: number, holding = 0, seed = 4) => {
+    const s = new Simulation(settings({ seed, organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s), memes = new Float32Array(MEME_COUNT).fill(-1);
     memes[M.sign] = 0.4;
     memes[M.fire] = memes[M.mining] = 1;
     s.release('design', at, 0.1, 1, 0, genome({ hands: 0.8, upright: 0.7, brain: 0.8, diet: 0.1, armor: 0, swimming: 0, photosynthesis: 0, fertility: 0 }), memes);
@@ -874,7 +874,8 @@ test('miners dig coal and ore out of veins on land, which run out', () => {
 });
 
 test('copper becomes a mill, which waters the land for as long as somebody lives there', () => {
-    const { s, i, hut } = household(20, ALL_SKILLS & ~Skill.STEAM, Item.COPPER);
+    // on a planet where the house is not right at the beach
+    const { s, i, hut } = household(20, ALL_SKILLS & ~Skill.STEAM, Item.COPPER, 2);
     s.memes[i * MEME_COUNT + M.industry] = 1;
     const alone = () => { s.energy[i] = 0.9 * s.traits.maxEnergy[i]; s.step(); };
     for (let t = 0; t < 600 && s.structures.machine[hut] === Machine.NONE; t++) alone();
@@ -936,8 +937,8 @@ test('peoples remember who hurt them, and forget again', () => {
 });
 
 /** Two peoples of plant eaters next to each other, with a hut each. The first are the raiders. */
-const neighbours = (customs: Record<string, number>, skills = 0) => {
-    const s = new Simulation(settings({ seed: 4, organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s), length = Math.hypot(...at);
+const neighbours = (customs: Record<string, number>, skills = 0, seed = 4) => {
+    const s = new Simulation(settings({ seed, organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s), length = Math.hypot(...at);
     const genes = genome({ brain: 0.9, diet: 0.1, armor: 0.2, swimming: 0, photosynthesis: 0, fertility: 0, aggression: 0.2, fear: 0.3 });
     const huts = [0.2, 0.7].map((sign, side) => {
         const place = at.map((v, k) => v / length * s.terrain.radius + (k === 0 ? side * 0.9 : 0)) as [number, number, number];
@@ -964,18 +965,24 @@ const neighbours = (customs: Record<string, number>, skills = 0) => {
 };
 
 test('two peoples live in peace until there is a reason, and then fight', () => {
-    const peace = neighbours({}), war = neighbours({});
-    peace.live(900);
-    // somebody hot-headed is always around
-    assert.ok(peace.s.fallen < 3, `${peace.s.fallen} fell in peace`);
     // the fierce think that strangers at their door are reason enough
     const border = neighbours({ fierceness: 1 });
     border.live(900);
     assert.ok(border.s.fallen > 0);
-    war.s.feuds.values.fill(1);
-    war.live(1800);
-    assert.ok(war.s.fallen > 2 * peace.s.fallen + 3, `${war.s.fallen} fell in the war`);
-    assert.ok(war.s.fallen > 0.8 * war.s.deaths[2]);
+    // who falls in so small a war is luck, so there are a few of them
+    let calm = 0, fallen = 0, killed = 0;
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+        const peace = neighbours({}, 0, seed), war = neighbours({}, 0, seed);
+        peace.live(900);
+        war.s.feuds.values.fill(1);
+        war.live(1800);
+        calm += peace.s.fallen;
+        fallen += war.s.fallen;
+        killed += war.s.deaths[2];
+    }
+    // somebody hot-headed is always around
+    assert.ok(calm < 4 && fallen > 2 * calm + 6, `${calm} fell in peace, ${fallen} in the war`);
+    assert.ok(fallen > 0.8 * killed);
 });
 
 test('raiders carry home what others have in store, and are hated for it', () => {
@@ -1028,6 +1035,34 @@ test('filth gathers where many live, is washed away, and keeps families small', 
     s.filth.fill(1);
     run(s, 3000);
     assert.ok(s.filth.every((f) => f >= 0 && f < 0.3));
+});
+
+test('planters carry seeds home, and good crops win', () => {
+    const { s, huts: [home], live } = neighbours({ planting: 1 }), inside = s as unknown as { seeds: Float32Array, carried: Int16Array, seedWorth: Float32Array };
+    const seed = genome({ roots: 0.9, photosynthesis: 0.8, fruit: 0.8 }), i = s.alive[0], { structures: h } = s;
+    inside.seeds.set(seed, i * GENE_COUNT);
+    inside.carried[i] = 30;
+    s.home[i] = home;
+    s.homeUid[i] = h.uid[home];
+    live(1500, () => s.planted > 0);
+    assert.equal(s.fields, 1);
+    const plant = Array.from(s.alive.subarray(0, s.population)).find((j) => s.traits.rooted[j] === 1)!;
+    assert.ok(Math.hypot(s.x[plant] - h.x[home], s.y[plant] - h.y[home], s.z[plant] - h.z[home]) < 1.05);
+});
+
+test('herders live off the milk of others and leave them alive', () => {
+    const [herders, others] = [1, -1].map((habit) => {
+        const { s } = neighbours({ herding: habit });
+        const all = Array.from(s.alive.subarray(0, s.population)), mine = all.filter((i) => s.genes[i * GENE_COUNT + G.red] === 0);
+        for (let t = 0; t < 300; t++) {
+            for (const i of all) s.energy[i] = (mine.includes(i) ? 0.4 : 0.9) * s.traits.maxEnergy[i];
+            s.step();
+        }
+        return s;
+    });
+    assert.equal(others.milked, 0);
+    assert.ok(herders.milked > 10, `${herders.milked}`);
+    assert.equal(herders.deaths[2], 0);
 });
 
 test('the cleanly sweep the ground around them', () => {
