@@ -43,6 +43,8 @@ model near the camera and a simple one far away. Plants work the same way as wha
 Both contain every body part a critter can have (`World/critter-geometry.ts`), and `shaders/critter/vertex.glsl` shapes and
 poses them from the traits (`Simulation/body.ts`). They walk continuously; the hopping is only an animation there.
 
+The builder (`World/preview.ts`) draws one critter with the same code, from genes set by hand.
+
 The sun's shadow map (`World/light.ts`) only covers the ground in view. `World/soft-shadows.ts` smooths its edges.
 
 The camera (`rig.ts`, `camera.ts`) hangs on an arm fixed to a point on the ground, so moving slides that point over the planet

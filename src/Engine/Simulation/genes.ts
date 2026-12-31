@@ -204,7 +204,7 @@ export function randomGenes(random: Random, out: Float32Array, offset: number): 
 }
 
 /** What can be released by hand: everyone different, a new family with a way of life, or relatives of a living critter. */
-export const RELEASES = ['mixed', 'plants', 'mushrooms', 'sunFeeders', 'plantEaters', 'meatEaters', 'copies'] as const;
+export const RELEASES = ['mixed', 'plants', 'mushrooms', 'sunFeeders', 'plantEaters', 'meatEaters', 'copies', 'design'] as const;
 export type Release = typeof RELEASES[number];
 
 /** Random genes of someone who lives off the given food, on land or in water. */

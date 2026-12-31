@@ -56,7 +56,7 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
         else simulation.disasters.strike(message.at, message.size);
         dirty = true;
     } else if (message.type === 'release') {
-        simulation.release(message.kind, message.at, message.size, message.count, selected);
+        simulation.release(message.kind, message.at, message.size, message.count, selected, message.design);
         dirty = dirtyPlants = true;
     } else if (message.type === 'follow') {
         following = message.on;

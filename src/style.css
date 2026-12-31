@@ -471,6 +471,55 @@ input[type="checkbox"] {
     }
 }
 
+/* --- Builder --- */
+
+#builderBox {
+    width: min(660px, calc(100vw - 24px));
+}
+
+.builder {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    min-height: 0;
+    padding: 0 16px;
+}
+
+.builder-view {
+    display: flex;
+    flex-direction: column;
+
+    canvas {
+        flex: 1;
+        width: 100%;
+        min-height: 0;
+        border-radius: 8px;
+        background: var(--card-tint);
+        cursor: grab;
+        touch-action: none;
+    }
+
+    p {
+        min-height: 38px;
+        padding-top: 6px;
+        text-align: center;
+        color: var(--text-dim);
+    }
+}
+
+.builder-genes {
+    overflow-y: auto;
+
+    .slider {
+        justify-content: space-between;
+        color: var(--text-dim);
+
+        input {
+            width: 130px;
+        }
+    }
+}
+
 /* Small screens: larger text, and controls a finger can hit. */
 @media (max-width: 720px) {
     html,
@@ -575,6 +624,18 @@ input[type="checkbox"] {
             width: 18px;
             height: 18px;
         }
+    }
+
+    /* the critter stays in view while the genes scroll */
+    .builder {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto minmax(0, 1fr);
+        gap: 4px;
+    }
+
+    .builder-view canvas {
+        flex: none;
+        height: 30dvh;
     }
 
     .inputs-box {

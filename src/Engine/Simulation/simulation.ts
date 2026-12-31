@@ -313,19 +313,21 @@ export class Simulation {
 
     /**
      * Releases up to `count` critters around a place, a direction of length 1. All but `mixed` are one family,
-     * which suits the place: swimmers in water, walkers on land. `parent` is the uid to make copies of.
+     * which suits the place: swimmers in water, walkers on land. `parent` is the uid to make copies of, and `design` the genes of someone made in the builder.
      * Returns how many there was room for.
      */
-    release(kind: Release, at: Vec3, size: number, count: number, parent = 0): number {
+    release(kind: Release, at: Vec3, size: number, count: number, parent = 0, design?: Float32Array): number {
         const { random, terrain, genes } = this, { settings } = this;
         const original = kind === 'copies' ? this.uid.subarray(0, this.capacity).indexOf(parent) : -1;
         if (kind === 'copies' && (parent <= 0 || original < 0)) return 0;
+        if (kind === 'design' && design?.length !== GENE_COUNT) return 0;
         const wet = terrain.heightAt(...at) < 0;
         let first = original, released = 0;
         for (; released < count; released++) {
             if (this.population >= this.capacity) break;
             const i = this.freeCritters[this.capacity - 1 - this.population], g = i * GENE_COUNT;
-            if (first >= 0) inherit(random, genes, first * GENE_COUNT, -1, g);
+            if (kind === 'design') genes.set(design!, g);
+            else if (first >= 0) inherit(random, genes, first * GENE_COUNT, -1, g);
             else founderGenes(random, genes, g, kind, wet);
             if (genes[g + G.roots] > ROOTED ? this.plants >= settings.maxPlants : this.animals >= settings.maxPopulation) break;
             if (kind !== 'mixed' && first < 0) first = i;

@@ -114,9 +114,9 @@ export default class World {
         this.send({ type: 'disaster', kind, at: at.toArray(), size })
     }
 
-    /** Copies are made of the selected critter. */
-    release(kind: Release, at: THREE.Vector3, size: number, count: number): void {
-        this.send({ type: 'release', kind, at: at.toArray(), size, count })
+    /** Copies are made of the selected critter, and a design needs its genes. */
+    release(kind: Release, at: THREE.Vector3, size: number, count: number, design?: Float32Array): void {
+        this.send({ type: 'release', kind, at: at.toArray(), size, count, design })
     }
 
     sculpt(brush: Brush, at: THREE.Vector3, size: number, amount: number, target: number): void {

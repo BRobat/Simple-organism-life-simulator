@@ -62,7 +62,7 @@ export interface CritterInfo {
 export type PlantKind = 'mushroom' | 'trap' | 'seaweed' | 'tree' | 'cactus' | 'herb';
 
 /** The kinds have no meaning to the simulation: they are names for what the genes happen to make. */
-export function plantKind({ traits: t, inWater }: Simulation, i: number): PlantKind {
+export function plantKind({ traits: t, inWater }: Pick<Simulation, 'traits' | 'inWater'>, i: number): PlantKind {
     if (t.meatGain[i] > t.photoGain[i]) return t.damage[i] > 0 ? 'trap' : 'mushroom';
     if (inWater[i]) return 'seaweed';
     if (t.tall[i] > 0.32) return 'tree';

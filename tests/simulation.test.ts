@@ -357,6 +357,13 @@ test('an empty planet stays empty until critters are released, who suit the plac
     assert.equal(s.release('copies', lowland(s), 1, 5, s.uid[hunters[0]]), 5);
     for (const i of from(30)) assert.ok(Math.abs(s.genes[i * GENE_COUNT + G.red] - s.genes[hunters[0] * GENE_COUNT + G.red]) < 0.1);
     assert.equal(s.release('copies', sea, 1, 5, 999999), 0);
+
+    // someone from the builder keeps exactly the genes it was given
+    const design = genome({ roots: 0.9, height: 0.8 }), before = s.population;
+    assert.equal(s.release('design', lowland(s), 1, 3, 0, design), 3);
+    for (const i of from(before)) assert.deepEqual(s.genes.subarray(i * GENE_COUNT, (i + 1) * GENE_COUNT), design);
+    assert.equal(s.plants, 3);
+    assert.equal(s.release('design', sea, 1, 3), 0, 'no genes, nobody');
     assert.equal(s.release('mixed', sea, 2, 99999), 3000 - 35, 'up to the population limit');
 
     // plants have a limit of their own, and are the kind that suits the place

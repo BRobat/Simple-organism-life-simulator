@@ -20,6 +20,8 @@ export default class Tools {
     /** Who the spawn tool releases, and how many at once. */
     release: Release = 'mixed'
     count = 20
+    /** Genes of the critter made in the builder. */
+    design?: Float32Array
 
     private engine: Engine
     private cursor: Cursor
@@ -85,7 +87,7 @@ export default class Tools {
         if (this.tool === 'look') return this.engine.world.select(this.ray())
         const place = this.isBrush ? undefined : this.place()
         if (!place) return
-        if (this.tool === 'spawn') this.engine.world.release(this.release, place, this.size, this.count)
+        if (this.tool === 'spawn') this.engine.world.release(this.release, place, this.size, this.count, this.design)
         else if (this.tool === 'volcano' || this.tool === 'meteorite') this.engine.world.disaster(this.tool, place, this.size)
     }
 

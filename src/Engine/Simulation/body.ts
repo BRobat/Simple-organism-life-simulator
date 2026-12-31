@@ -2,13 +2,16 @@ import { G, GENE_COUNT } from './genes.ts';
 import { Activity } from './simulation.ts';
 import type { Simulation } from './simulation.ts';
 
+/** What is needed to draw somebody. The simulation has it, and so has the builder's preview. */
+export type Bodies = Pick<Simulation, 'genes' | 'traits' | 'x' | 'y' | 'z' | 'growth' | 'hp' | 'energy' | 'ripe' | 'uid' | 'activity' | 'inWater'>;
+
 /** Floats that describe how a critter's body looks. */
 export const BODY_SHAPE = 11;
 
 const share = (value: number, from: number, to: number) => Math.max(0, Math.min(1, (value - from) / (to - from)));
 
 /** Writes what critter `i` looks like. Everything is about 0 to 1, taken from what its body can really do. */
-export function writeBody(s: Simulation, i: number, out: Float32Array, o: number): void {
+export function writeBody(s: Bodies, i: number, out: Float32Array, o: number): void {
     const { traits } = s;
     out[o] = traits.swim[i];
     out[o + 1] = traits.armor[i];
@@ -30,7 +33,7 @@ export const PLANT_STRIDE = 20;
 /** Bits of a plant's state float. */
 export const PlantBit = { SELECTED: 1, DORMANT: 2, WATER: 4 } as const;
 
-export function writePlant(s: Simulation, i: number, selected: number, out: Float32Array, o: number): void {
+export function writePlant(s: Bodies, i: number, selected: number, out: Float32Array, o: number): void {
     const { traits, genes } = s, g = i * GENE_COUNT;
     out[o] = s.x[i]; out[o + 1] = s.y[i]; out[o + 2] = s.z[i];
     out[o + 3] = traits.radius[i] * s.growth[i];

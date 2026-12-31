@@ -1,13 +1,17 @@
 import Engine from './Engine/engine.ts'
+import Preview from './Engine/World/preview.ts'
+import { GENES, G, SAFE_LAND, SAFE_SWIM } from './Engine/Simulation/genes.ts'
 import { generateName } from './Engine/Utils/name-generator.ts'
 
 const engine = new Engine(document.querySelector('canvas.webgl'))
 const byId = (id) => document.getElementById(id)
 
 const show = (id, visible) => { byId(id).hidden = !visible }
-byId('showInfoAction').addEventListener('click', () => { show('basicInfo', true); show('restartBox', false) })
+const DIALOGS = ['basicInfo', 'restartBox', 'builderBox']
+const openDialog = (id) => DIALOGS.forEach((other) => show(other, other === id))
+byId('showInfoAction').addEventListener('click', () => openDialog('basicInfo'))
 byId('closeInfoAction').addEventListener('click', () => show('basicInfo', false))
-byId('showRestartBox').addEventListener('click', () => { show('restartBox', true); show('basicInfo', false) })
+byId('showRestartBox').addEventListener('click', () => openDialog('restartBox'))
 byId('closeRestartAction').addEventListener('click', () => show('restartBox', false))
 // on small screens the numbers would cover the planet
 if (window.innerWidth < 720) byId('infoBox').open = false
@@ -55,7 +59,7 @@ for (const { tool, label, danger, divide } of TOOLS) {
     toolButtons.set(tool, button)
 }
 // Everyone released with one click is one family, except for the mixed ones
-const RELEASES = { mixed: 'Mixed', plants: 'Plants', mushrooms: 'Mushrooms', sunFeeders: 'Sun feeders', plantEaters: 'Plant eaters', meatEaters: 'Meat eaters', copies: 'Copies' }
+const RELEASES = { mixed: 'Mixed', plants: 'Plants', mushrooms: 'Mushrooms', sunFeeders: 'Sun feeders', plantEaters: 'Plant eaters', meatEaters: 'Meat eaters', copies: 'Copies', design: 'Your critter' }
 const releaseButtons = new Map()
 const useRelease = (kind) => {
     engine.tools.release = kind
@@ -80,7 +84,7 @@ const updateCopies = (name) => {
 
 useTool('look')
 window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') { useTool('look'); engine.world.follow(false) }
+    if (event.key === 'Escape') { show('builderBox', false); useTool('look'); engine.world.follow(false) }
     if (event.key === 'f' && !(event.target instanceof HTMLInputElement) && !event.ctrlKey && !event.metaKey) toggleFollow()
 })
 
@@ -315,3 +319,58 @@ setInterval(() => {
     updateCopies(name)
     byId('critterInfo').replaceChildren(...critterRows(selected))
 }, 300)
+
+// --- Builder ---
+
+const design = new Float32Array(GENES.length).fill(0.4)
+Object.entries({ roots: 0.1, diet: 0.1, photosynthesis: 0.1, swimming: 0.15, red: 0.35, green: 0.6, blue: 0.75 })
+    .forEach(([gene, value]) => { design[G[gene]] = value })
+releaseButtons.get('design').hidden = true
+let preview
+const designInputs = []
+
+const describeDesign = ({ traits, plant }) => {
+    const { photoGain, plantGain, meatGain, swim, damage } = traits
+    const best = Math.max(photoGain, plantGain, meatGain)
+    const eats = best === photoGain ? 'lives off sunlight' : best === plantGain ? 'eats plants'
+        : !plant ? 'eats meat' : damage > 0 ? 'bites whoever comes close' : 'lives off the dead'
+    const kind = plant ? PLANTS[plant] : 'animal'
+    const place = swim < SAFE_SWIM ? 'drowns in deep water' : swim > SAFE_LAND ? 'dries out on land' : 'survives on land and in water'
+    return `${kind.charAt(0).toUpperCase()}${kind.slice(1)}: ${eats}, ${place}`
+}
+const updateDesign = () => {
+    preview.show(design)
+    byId('designName').textContent = nameOf({ genes: { red: design[G.red], green: design[G.green], blue: design[G.blue] } })
+    byId('designText').textContent = describeDesign(preview)
+}
+GENES.forEach((gene, g) => {
+    const box = document.createElement('div'), label = document.createElement('label'), input = document.createElement('input')
+    box.className = 'slider'
+    label.textContent = readable(gene)
+    label.htmlFor = input.id = `${gene}Gene`
+    Object.assign(input, { type: 'range', min: 0, max: 1, step: 0.01 })
+    input.value = design[g]
+    input.addEventListener('input', () => { design[g] = Number(input.value); updateDesign() })
+    box.append(label, input)
+    byId('designGenes').append(box)
+    designInputs.push(input)
+})
+byId('showBuilder').addEventListener('click', () => {
+    openDialog('builderBox')
+    preview ??= new Preview(byId('designCanvas'))
+    updateDesign()
+})
+byId('closeBuilderAction').addEventListener('click', () => show('builderBox', false))
+byId('randomDesignAction').addEventListener('click', () => {
+    designInputs.forEach((input, g) => { input.value = Math.random(); design[g] = Number(input.value) })
+    updateDesign()
+})
+byId('spawnDesignAction').addEventListener('click', () => {
+    engine.tools.design = design.slice()
+    releaseButtons.get('design').hidden = false
+    releaseButtons.get('design').textContent = byId('designName').textContent
+    show('builderBox', false)
+    useRelease('design')
+    useTool('spawn')
+})
+engine.time.on('tick', () => { if (!byId('builderBox').hidden) preview.update(engine.time.delta) })

@@ -10,7 +10,7 @@ export type ToWorker =
     /** A brush dab, see Terrain.sculpt(). Places are directions of length 1. */
     | { type: 'sculpt'; brush: Brush; at: Vec3; size: number; amount: number; target: number }
     | { type: 'disaster'; kind: DisasterState['kind']; at: Vec3; size: number }
-    | { type: 'release'; kind: Release; at: Vec3; size: number; count: number }
+    | { type: 'release'; kind: Release; at: Vec3; size: number; count: number; design?: Float32Array }
     | { type: 'pick'; origin: Vec3; direction: Vec3 }
     /** While on, a relative is selected when the selected critter dies. */
     | { type: 'follow'; on: boolean }
