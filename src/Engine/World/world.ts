@@ -163,9 +163,9 @@ export default class World {
     /** Called once per rendered frame, with the time since the last one in milliseconds. */
     update(delta: number): void {
         const camera = this.engine.camera.instance
-        this.light.update(this.sunDirection, camera, this.settings.radius)
+        this.light.update(this.sunDirection, camera, this.settings.radius, this.stats?.smog ?? 0)
         this.sun.update(this.sunDirection)
-        this.planet?.update(this.sunDirection, this.disasters)
+        this.planet?.update(this.sunDirection, this.disasters, this.stats?.smog ?? 0)
         this.effects?.update(performance.now() / 1000, Math.min(0.1, delta / 1000), this.disasters)
         this.huts?.update(performance.now() / 1000)
         this.critters?.update(this.sunDirection, camera.position)

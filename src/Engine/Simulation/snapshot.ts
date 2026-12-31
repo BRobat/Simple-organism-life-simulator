@@ -58,7 +58,7 @@ export interface Stats {
     copied: number;
     gifts: number;
     planted: number;
-    /** Animals that hold something, and how many know each skill: the use of a stone, a stick and a bone, fire, mining and smelting. */
+    /** Animals that hold something, and how many know each skill: the use of a stone, a stick and a bone, fire, mining, smelting, mills and steam. */
     holding: number;
     knowing: number[];
     discoveries: number;
@@ -69,6 +69,10 @@ export interface Stats {
     fires: number;
     fuel: number;
     burntDown: number;
+    /** Machines that stand, and how thick the smoke in the air is, 0 to 1. */
+    mills: number;
+    engines: number;
+    smog: number;
     /** Pieces of coal and ore dug out, copper made so far, and animals that hold a copper tool. */
     mined: number;
     smelted: number;
@@ -98,7 +102,7 @@ export interface CritterInfo {
     holding: number;
     knows: number;
     /** The hut it lives in: sticks, stones and energy in the store. */
-    home?: { house: House; wood: number; stone: number; store: number; fuel: number; burning: boolean };
+    home?: { house: House; wood: number; stone: number; store: number; fuel: number; burning: boolean; machine: number; runs: boolean };
     /** By MEMES, -1 for those it has not got. */
     memes: number[];
 }
@@ -148,12 +152,13 @@ export class SnapshotWriter {
         const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
         const { previous, phase, seen } = this;
         let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0, holding = 0, atHome = 0, inStore = 0, fires = 0, fuel = 0, copper = 0;
-        const houses = HOUSES.map(() => 0);
+        const houses = HOUSES.map(() => 0), machines = [0, 0, 0];
         for (let k = 0; k < s.structures.count; k++) {
             const id = s.structures.ids[k];
             inStore += s.structures.store[id];
             fuel += s.structures.fuel[id];
             if (s.structures.burning(id, s.tick)) fires++;
+            machines[s.structures.machine[id]]++;
             houses[s.structures.kind[id]]++;
         }
         const peoples = new Array<number>(PEOPLES).fill(0), customs = MEMES.map(() => 0), carriers = MEMES.map(() => 0);
@@ -246,7 +251,7 @@ export class SnapshotWriter {
                 huts: s.structures.count, houses, atHome, inStore, earth: s.earth,
                 ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted,
                 holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: Array.from(s.items.counts.subarray(1)),
-                fires, fuel, burntDown: s.burntDown, mined: s.mined, smelted: s.smelted, copper,
+                fires, fuel, burntDown: s.burntDown, mills: machines[1], engines: machines[2], smog: s.smog, mined: s.mined, smelted: s.smelted, copper,
                 sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.disasters.eruptions, impacts: s.disasters.impacts,
             },
         };
@@ -265,7 +270,7 @@ export function describe(s: Simulation, uid: number): CritterInfo | undefined {
         generation: s.generation[i], activity: s.activity[i], sick: s.sick[i] > 0,
         plant: s.traits.rooted[i] ? plantKind(s, i) : undefined, ripe: s.ripe[i],
         holding: s.holding[i], knows: s.knows[i],
-        home: s.homeOf(i) >= 0 ? { house: HOUSES[s.structures.kind[s.home[i]]], wood: s.structures.wood[s.home[i]], stone: s.structures.stone[s.home[i]], store: s.structures.store[s.home[i]], fuel: s.structures.fuel[s.home[i]], burning: s.structures.burning(s.home[i], s.tick) } : undefined,
+        home: s.homeOf(i) >= 0 ? { house: HOUSES[s.structures.kind[s.home[i]]], wood: s.structures.wood[s.home[i]], stone: s.structures.stone[s.home[i]], store: s.structures.store[s.home[i]], fuel: s.structures.fuel[s.home[i]], burning: s.structures.burning(s.home[i], s.tick), machine: s.structures.machine[s.home[i]], runs: s.structures.runs(s.home[i], s.tick) } : undefined,
         memes: Array.from(s.memes.subarray(i * MEME_COUNT, (i + 1) * MEME_COUNT)),
     };
 }

@@ -4,8 +4,8 @@ import { Grid } from './grid.ts';
 export const Item = { STONE: 1, STICK: 2, BONE: 3, COAL: 4, ORE: 5, COPPER: 6 } as const;
 export const ITEMS = ['stone', 'stick', 'bone', 'coal', 'ore', 'copper'] as const;
 /** What a critter can know, one bit each. The first three are the use of a stone, a stick and a bone. */
-export const Skill = { FIRE: 8, MINING: 16, SMELTING: 32 } as const;
-export const SKILLS = 6;
+export const Skill = { FIRE: 8, MINING: 16, SMELTING: 32, MILLS: 64, STEAM: 128 } as const;
+export const SKILLS = 8;
 export const ALL_SKILLS = (1 << SKILLS) - 1;
 /** Bit for the use of a stone, a stick or a bone. */
 export const bitOf = (kind: number) => 1 << (kind - 1);

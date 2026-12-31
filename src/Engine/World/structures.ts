@@ -1,10 +1,12 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { HOUSES, MAX_STONE, MAX_WOOD, STRUCTURE_STRIDE } from '../Simulation/structures.ts'
+import { HOUSES, Machine, MAX_STONE, MAX_WOOD, STRUCTURE_STRIDE } from '../Simulation/structures.ts'
 import type { House } from '../Simulation/structures.ts'
 import { stick, stone } from './critter-geometry.ts'
 
 const POLES = MAX_WOOD
+/** Clouds of smoke above each engine. */
+const PUFFS = 6
 /** Radius of the ring of stones. */
 const RING: Record<House, number> = { tent: 0.27, fort: 0.36, longhouse: 0.42, granary: 0.27, earthHouse: 0.32 }
 
@@ -25,7 +27,7 @@ const FRAMES: Record<House, Pole[]> = {
     earthHouse: [[-0.07, 0, 0.23, 0, 0, 0.45], [0.07, 0, 0.23, 0, 0, 0.45], ...around(0.18, -0.7, 0.72).slice(0, 4)],
 }
 
-/** The huts critters build: poles leaning together with leaves over them, a ring of stones, the food in store and a hearth. */
+/** The huts critters build: poles leaning together with leaves over them, a ring of stones, the food in store, a hearth and machines. */
 export default class Huts {
     private poles: THREE.InstancedMesh
     /** Walls and roofs, by kind of house. */
@@ -35,6 +37,12 @@ export default class Huts {
     private logs: THREE.InstancedMesh
     private flames: THREE.InstancedMesh
     private glow: THREE.InstancedMesh
+    /** Mills with their sails, and engines with their wheels and smoke. */
+    private towers: THREE.InstancedMesh
+    private sails: THREE.InstancedMesh
+    private engines: THREE.InstancedMesh
+    private wheels: THREE.InstancedMesh
+    private smoke: THREE.InstancedMesh
     private time = { value: 0 }
 
     constructor(scene: THREE.Scene, room: number) {
@@ -56,7 +64,44 @@ export default class Huts {
         this.glow = mesh(new THREE.CircleGeometry(0.55, 16).rotateX(-Math.PI / 2).translate(0, 0.03, 0), '#ffffff', room)
         this.flames.material = this.burning(false)
         this.glow.material = this.burning(true)
+        this.towers = mesh(tower(), '#ffffff', room, true)
+        this.sails = mesh(sails(), '#ffffff', room, true)
+        this.engines = mesh(engine(), '#ffffff', room, true)
+        this.wheels = mesh(wheel(), '#ffffff', room, true)
+        this.smoke = mesh(new THREE.IcosahedronGeometry(1, 1), '#4a4643', room * PUFFS)
+        this.turning(this.sails, 1.3)
+        this.turning(this.wheels, 5)
+        this.rising(this.smoke)
+        this.smoke.castShadow = false
         this.flames.castShadow = this.glow.castShadow = false
+    }
+
+    /** Turns around the z axis, so that no matrix has to be sent for it. Those that stand still are scaled to a negative x. */
+    private turning(mesh: THREE.InstancedMesh, pace: number): void {
+        ;(mesh.material as THREE.Material).onBeforeCompile = (shader) => {
+            shader.uniforms.uTime = this.time
+            shader.vertexShader = shader.vertexShader.replace('void main() {', 'uniform float uTime;\nvoid main() {')
+                .replace('#include <begin_vertex>', `#include <begin_vertex>
+                    float running = step(0.0, determinant(mat3(instanceMatrix)));
+                    float angle = instanceMatrix[3].x * 9.0 + running * uTime * ${pace.toFixed(1)};
+                    transformed.xy = mat2(cos(angle), sin(angle), -sin(angle), cos(angle)) * transformed.xy;`)
+        }
+    }
+
+    /** Puffs climb from the chimney, grow and thin out. Each one is somewhere else on its way. */
+    private rising(mesh: THREE.InstancedMesh): void {
+        const material = mesh.material as THREE.MeshLambertMaterial
+        material.transparent = true
+        material.opacity = 0.75
+        material.depthWrite = false
+        material.onBeforeCompile = (shader) => {
+            shader.uniforms.uTime = this.time
+            shader.vertexShader = shader.vertexShader.replace('void main() {', 'uniform float uTime;\nvoid main() {')
+                .replace('#include <begin_vertex>', `
+                    float way = fract(uTime * 0.16 + float(gl_InstanceID % ${PUFFS}) / ${PUFFS.toFixed(1)});
+                    vec3 transformed = position * (0.03 + 0.11 * way) * smoothstep(0.0, 0.1, way) * smoothstep(1.0, 0.6, way);
+                    transformed += vec3(0.25 * way * way + 0.03 * sin(uTime + way * 9.0), 0.75 * way, 0.0);`)
+        }
     }
 
     /** Fire gives its own light, and flickers. The glow is what it throws on the ground around. */
@@ -97,7 +142,7 @@ export default class Huts {
         const up = new THREE.Vector3(), y = new THREE.Vector3(0, 1, 0), base = new THREE.Matrix4(), part = new THREE.Matrix4()
         const place = new THREE.Vector3(), turn = new THREE.Quaternion(), spin = new THREE.Quaternion(), size = new THREE.Vector3(1, 1, 1)
         const offset = new THREE.Vector3(), euler = new THREE.Euler()
-        let poles = 0, stones = 0, food = 0, hearths = 0, fires = 0
+        let poles = 0, stones = 0, food = 0, hearths = 0, fires = 0, mills = 0, engines = 0, puffs = 0
         const covers = HOUSES.map(() => 0)
         const put = (mesh: THREE.InstancedMesh, k: number, at: THREE.Vector3, rotation: THREE.Euler, scale: number) =>
             mesh.setMatrixAt(k, part.compose(at, turn.setFromEuler(rotation), size.setScalar(scale)).premultiply(base))
@@ -130,9 +175,27 @@ export default class Huts {
                     put(this.glow, fires++, offset, euler, 1)
                 }
             }
+            const machine = Math.floor(structures[o + 9]), runs = structures[o + 9] > machine
+            if (machine !== Machine.NONE) {
+                const still = euler.set(0, 0, 0), side = -ring - 0.16
+                // a mirrored one does not turn, see turning()
+                const spin = (mesh: THREE.InstancedMesh, k: number, x: number, y: number, z: number) => {
+                    offset.set(x, y, z)
+                    mesh.setMatrixAt(k, part.compose(offset, turn.setFromEuler(still), size.set(runs ? 1 : -1, 1, 1)).premultiply(base))
+                }
+                if (machine === Machine.MILL) {
+                    put(this.towers, mills, offset.set(0, 0, side), still, 1)
+                    spin(this.sails, mills++, 0, 0.62, side + 0.13)
+                } else {
+                    put(this.engines, engines, offset.set(0, 0, side), still, 1)
+                    spin(this.wheels, engines++, -0.02, 0.13, side + 0.12)
+                    if (runs) for (let k = 0; k < PUFFS; k++) put(this.smoke, puffs++, offset.set(0.12, 0.5, side), still, 1)
+                }
+            }
             if (full > 0.03) put(this.food, food++, offset.set(0.13, 0.03, ring), euler.set(0, 0, 0), 0.5 + full)
         }
-        for (const [mesh, count] of [[this.poles, poles], ...this.covers.map((mesh, k) => [mesh, covers[k]] as const), [this.stones, stones], [this.food, food], [this.logs, hearths], [this.flames, fires], [this.glow, fires]] as const) {
+        for (const [mesh, count] of [[this.poles, poles], ...this.covers.map((mesh, k) => [mesh, covers[k]] as const), [this.stones, stones], [this.food, food], [this.logs, hearths], [this.flames, fires], [this.glow, fires],
+            [this.towers, mills], [this.sails, mills], [this.engines, engines], [this.wheels, engines], [this.smoke, puffs]] as const) {
             mesh.count = count
             mesh.instanceMatrix.clearUpdateRanges()
             mesh.instanceMatrix.addUpdateRange(0, count * 16)
@@ -141,7 +204,7 @@ export default class Huts {
     }
 
     dispose(): void {
-        for (const mesh of [this.poles, ...this.covers, this.stones, this.food, this.logs, this.flames, this.glow]) {
+        for (const mesh of [this.poles, ...this.covers, this.stones, this.food, this.logs, this.flames, this.glow, this.towers, this.sails, this.engines, this.wheels, this.smoke]) {
             mesh.removeFromParent()
             mesh.geometry.dispose()
             ;(mesh.material as THREE.Material).dispose()
@@ -186,6 +249,40 @@ function cover(house: House): THREE.BufferGeometry {
         paint(new THREE.SphereGeometry(0.27, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.75, 1), '#5f7a3a'),
         paint(new THREE.CylinderGeometry(0.09, 0.09, 0.12, 8, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2).scale(1, 1.5, 1).translate(0, 0, 0.21), '#6b4c2e'),
         paint(new THREE.CircleGeometry(0.07, 8, 0, Math.PI).scale(1, 1.5, 1).translate(0, 0, 0.275), dark),
+    ])
+}
+
+/** A mill without its sails, which look along z. */
+function tower(): THREE.BufferGeometry {
+    return mergeGeometries([
+        paint(new THREE.CylinderGeometry(0.075, 0.12, 0.56, 8).translate(0, 0.28, 0), '#cfc4ad'),
+        paint(new THREE.ConeGeometry(0.1, 0.14, 8).translate(0, 0.63, 0), '#8a4b2f'),
+        paint(new THREE.CylinderGeometry(0.012, 0.012, 0.14, 5).rotateX(Math.PI / 2).translate(0, 0.62, 0.07), '#4a3220'),
+        paint(new THREE.CircleGeometry(0.035, 6).scale(1, 1.6, 1).translate(0, 0.05, 0.122), '#1d140c'),
+    ])
+}
+
+function sails(): THREE.BufferGeometry {
+    return mergeGeometries([0, 1, 2, 3].flatMap((k) => [
+        paint(new THREE.BoxGeometry(0.012, 0.32, 0.01).translate(0, 0.16, 0).rotateZ(k * Math.PI / 2), '#4a3220'),
+        paint(new THREE.PlaneGeometry(0.075, 0.23).translate(0.042, 0.19, 0).rotateZ(k * Math.PI / 2), '#efe6cf'),
+    ]))
+}
+
+/** Engine house of bricks, with a copper boiler and a chimney. */
+function engine(): THREE.BufferGeometry {
+    return mergeGeometries([
+        paint(new THREE.BoxGeometry(0.34, 0.2, 0.2).translate(0, 0.1, 0), '#7c3f30'),
+        paint(new THREE.CylinderGeometry(0.1, 0.1, 0.33, 10, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).translate(0, 0.2, 0), '#b86a3c'),
+        paint(new THREE.CylinderGeometry(0.03, 0.045, 0.32, 7).translate(0.12, 0.34, 0), '#5a2f26'),
+        paint(new THREE.CylinderGeometry(0.038, 0.038, 0.03, 7).translate(0.12, 0.5, 0), '#2e2421'),
+    ])
+}
+
+function wheel(): THREE.BufferGeometry {
+    return mergeGeometries([
+        paint(new THREE.TorusGeometry(0.09, 0.012, 5, 14), '#33302f'),
+        ...[0, 1, 2].map((k) => paint(new THREE.BoxGeometry(0.18, 0.012, 0.012).rotateZ(k * Math.PI / 3), '#33302f')),
     ])
 }
 

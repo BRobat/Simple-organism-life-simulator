@@ -18,20 +18,21 @@ The aim is a full civilization that grows by itself: nobody scripts it, it can f
 3. Culture: memes, signs, peoples
 4. Houses of five kinds, food stores, earthworks
 5. Fire and mining: hearths, wood and coal as stored energy, copper
+6. First industry: windmills that water the land, steam engines, smoke
 
 ## Next
 
-6. **Farming and herding.** Fields around houses, sown with the seeds of the best plants, watered and manured. Plants bred that way change, and so do animals kept for meat. Fire clears the land.
-7. **Crafts.** Houses that are workshops: kiln, smithy, weaver. Critters that are good at one thing do that and live off the stores of the others. Pots keep food, baskets carry more than one thing, tin and copper make bronze.
-8. **Trade and roads.** Goods go from where there are many to where there are few. Feet wear paths, paths become roads, and those are faster. Boats cross the sea.
-9. **Towns.** Buildings that belong to everybody: storehouse, well, wall, meeting place. Leaders who are followed because it went well for those who did. Rules on sharing and on punishing those who cheat.
-10. **War and peace.** Borders, raids on stores, alliances between peoples with similar signs, tribute, refugees who bring their skills along.
-11. **Writing.** Knowledge that outlives those who have it, kept in a place that can burn. Calendars, monuments, beliefs that hold many villages together.
-12. **Machines.** Windmills and watermills, irrigation, dams, iron, and in the end steam from coal, with smoke that changes the climate.
+7. **Farming and herding.** Fields around houses, sown with the seeds of the best plants, watered and manured. Plants bred that way change, and so do animals kept for meat. Fire clears the land.
+8. **Crafts.** Houses that are workshops: kiln, smithy, weaver. Critters that are good at one thing do that and live off the stores of the others. Pots keep food, baskets carry more than one thing, tin and copper make bronze.
+9. **Trade and roads.** Goods go from where there are many to where there are few. Feet wear paths, paths become roads, and those are faster. Boats cross the sea.
+10. **Towns.** Buildings that belong to everybody: storehouse, well, wall, meeting place. Leaders who are followed because it went well for those who did. Rules on sharing and on punishing those who cheat.
+11. **War and peace.** Borders, raids on stores, alliances between peoples with similar signs, tribute, refugees who bring their skills along.
+12. **Writing.** Knowledge that outlives those who have it, kept in a place that can burn. Calendars, monuments, beliefs that hold many villages together.
+13. **More machines.** Iron, dams, railways, factories that make things for others, and a climate that warms until the sea rises.
 
 ## Along the way
 
-- **History.** A timeline of what happened: first fire, first copper, villages founded and lost, wars. Needed from step 9 at the latest.
+- **History.** A timeline of what happened: first fire, first copper, villages founded and lost, wars. Needed from step 10 at the latest.
 - **Saved planets and saved designs.** Now both are gone when the page reloads.
 - **Meat eaters.** They nearly die out on some planets, mostly small ones. They should stay a danger that villages have to deal with.
 - **Balance over hours.** So far only tested for about half an hour at a time.

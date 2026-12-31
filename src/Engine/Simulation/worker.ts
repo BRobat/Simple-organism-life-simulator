@@ -129,14 +129,14 @@ function loop(): void {
             const id = huts.ids[k];
             standing.set([huts.x[id], huts.y[id], huts.z[id], huts.wood[id], huts.stone[id], huts.store[id] / huts.room(id),
                 huts.uid[id] * 0.618034 % 1, huts.kind[id],
-                huts.fuel[id] / MAX_FUEL * 0.99 + (huts.burning(id, s.tick) ? 1 : 0)], k * STRUCTURE_STRIDE);
+                huts.fuel[id] / MAX_FUEL * 0.99 + (huts.burning(id, s.tick) ? 1 : 0), huts.machine[id] + (huts.runs(id, s.tick) ? 0.5 : 0)], k * STRUCTURE_STRIDE);
         }
         post({ type: 'structures', structures: standing, room: huts.capacity }, [standing.buffer]);
         const { soil, patchOf } = s;
         // full at rich volcanic soil
         const ground = Uint8Array.from(patchOf, (patch) => Math.min(255, soil[patch] * 160));
         const heat = Uint8Array.from(s.disasters.heat, (v) => v * 255);
-        const moisture = Uint8Array.from(s.terrain.moisture, (v) => v * 255);
+        const moisture = Uint8Array.from(s.terrain.moisture, (v, cell) => Math.min(1, v + s.water[patchOf[cell]]) * 255);
         // both in one byte: coal in steps of 16, and ore below
         const veins = Uint8Array.from(patchOf, (patch) => Math.min(15, s.coal[patch]) << 4 | Math.min(15, s.ore[patch]));
         post({ type: 'ground', soil: ground, moisture, heat, veins }, [ground.buffer, moisture.buffer, heat.buffer, veins.buffer]);

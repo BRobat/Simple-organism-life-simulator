@@ -5,7 +5,7 @@ import { BUDGETED, G, GENE_COUNT, PLANT_BUDGETED, ROOTED, SAFE_LAND, SAFE_SWIM, 
 import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
 import { M, MEME_COUNT, bend, samePeople } from '../src/Engine/Simulation/culture.ts';
-import { HOUSES, MAX_FUEL, MAX_WOOD, QUALITIES, houseFor } from '../src/Engine/Simulation/structures.ts';
+import { HOUSES, Machine, MAX_FUEL, MAX_WOOD, QUALITIES, houseFor } from '../src/Engine/Simulation/structures.ts';
 import { ALL_SKILLS, Item, Skill, bitOf } from '../src/Engine/Simulation/items.ts';
 import { Random } from '../src/Engine/Simulation/random.ts';
 import { PLANT_STRIDE } from '../src/Engine/Simulation/body.ts';
@@ -751,6 +751,7 @@ test('builders put up huts and mend them, others do not, and empty huts fall apa
     assert.ok(sheltered > 100, `at home for ${sheltered} ticks`);
 
     for (const i of s.alive.slice(0, s.population)) if (!s.traits.rooted[i]) s.hp[i] = 0;
+    s.step();
     for (const id of huts.ids.subarray(0, huts.count)) huts.wood[id] = Math.min(huts.wood[id], 0.6);
     run(s, 4000);
     assert.equal(huts.count, 0, 'ruins are gone');
@@ -860,4 +861,49 @@ test('miners dig coal and ore out of veins on land, which run out', () => {
         s.step();
     }
     assert.ok(s.mined >= 2 && s.coal[here] < 1 && s.coal[here] >= 0, `${s.mined} dug, ${s.coal[here]} left`);
+});
+
+test('copper becomes a mill, which waters the land for as long as somebody lives there', () => {
+    const { s, i, hut } = household(20, ALL_SKILLS & ~Skill.STEAM, Item.COPPER);
+    s.memes[i * MEME_COUNT + M.industry] = 1;
+    const alone = () => { s.energy[i] = 0.9 * s.traits.maxEnergy[i]; s.step(); };
+    for (let t = 0; t < 600 && s.structures.machine[hut] === Machine.NONE; t++) alone();
+    assert.equal(s.structures.machine[hut], Machine.MILL);
+    assert.equal(s.holding[i], 0, 'the axe is used up');
+    s.structures.wood[hut] = MAX_WOOD;
+    for (let t = 0; t < 640; t++) { s.structures.usedAt[hut] = s.tick; alone(); }
+    const wet = s.water.reduce((sum, water) => sum + water, 0);
+    assert.ok(wet > 1 && s.water.every((water) => water >= 0 && water <= 1));
+    s.structures.removeAt(0);
+    run(s, 3000);
+    assert.ok(s.water.reduce((sum, water) => sum + water, 0) < wet * 0.7, 'it dries up');
+});
+
+test('an engine burns coal to dig more, makes copper and smoke, and stands still when the ground is empty', () => {
+    const { s, hut } = household(50, 0), { structures: huts } = s;
+    huts.machine[hut] = Machine.ENGINE;
+    s.coal.fill(5); s.ore.fill(5);
+    const work = (ticks: number) => { for (let t = 0; t < ticks; t++) { huts.usedAt[hut] = s.tick; huts.wood[hut] = MAX_WOOD; s.step(); } };
+    const left = () => s.coal.reduce((sum, c) => sum + c, 0) + s.ore.reduce((sum, c) => sum + c, 0), before = left();
+    work(6400);
+    assert.ok(s.mined > 5 && s.smelted > 0 && s.smog > 0 && s.smog <= 1);
+    // a few lumps also come to light by themselves
+    assert.ok(before - left() >= s.mined);
+    assert.ok(huts.fuel[hut] >= 0 && huts.fuel[hut] <= MAX_FUEL);
+    allOnGround(s);
+
+    s.coal.fill(0);
+    work(4000);
+    assert.equal(huts.runs(hut, s.tick), huts.fuel[hut] > 0);
+    huts.fuel[hut] = 0;
+    assert.ok(!huts.runs(hut, s.tick));
+});
+
+test('smoke takes light from everybody', () => {
+    const { s, i } = household(0, 0), inside = s as unknown as { sky(i: number): number };
+    assert.equal(inside.sky(i), 1);
+    s.smog = 1;
+    assert.ok(inside.sky(i) < 0.6);
+    run(s, 3000);
+    assert.ok(s.smog < 0.9, 'it clears');
 });

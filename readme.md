@@ -96,6 +96,13 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - Coal lies in clusters under the lowlands and copper under the hills (`layVeins`), a few pieces per patch, and shows as black and green ground. Volcanoes bring new ore. Mining digs pits.
 - Ore and 12 fuel make a copper axe. It works as a stone and as a bone, 1.3 times as well and 8 times as long, and can be picked up by others.
 
+### Industry
+
+- Windmills and steam engines are two more skills, and the meme `industry` says who cares. Each costs a copper axe, stands next to a finished house and only runs while somebody lives there (`Structures.runs`).
+- A mill adds `water` to the rain around it, which slowly dries up again when it stops.
+- An engine needs 40 fuel to start. It digs coal for itself and ore for copper within reach (`Simulation.work`), so it grows rich and then runs dry.
+- Everything that burns adds to `smog`, more on small planets. It clears slowly, and at its thickest takes 45% of the sunlight.
+
 ### Trade-offs
 
 - `speed`, `swimming`, `climbing`, `attack`, `armor`, `vision` and `photosynthesis` share one body budget.

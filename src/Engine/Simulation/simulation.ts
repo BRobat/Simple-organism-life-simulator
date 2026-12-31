@@ -5,7 +5,7 @@ import { M, MEME_COUNT, bend, copyMeme, inventMeme, reason, samePeople } from '.
 import type { MemeName } from './culture.ts';
 import { Grid } from './grid.ts';
 import { ALL_SKILLS, ITEMS, Item, Items, SKILLS, Skill, bitOf } from './items.ts';
-import { MAX_FUEL, MAX_STONE, MAX_WOOD, Structures, houseFor } from './structures.ts';
+import { MAX_FUEL, MAX_STONE, MAX_WOOD, Machine, Structures, houseFor } from './structures.ts';
 import { Noise } from './noise.ts';
 import { Random } from './random.ts';
 import { Terrain } from './terrain.ts';
@@ -169,6 +169,23 @@ const COPPER_LASTS = 8;        // times longer than a stone or a bone
 const COPPER_EDGE = 1.3;       // and that much better
 const LUMP_LIFE = 20000;
 const COPPER_LIFE = 80000;
+
+// Machines. Each is made out of a copper axe, and stands next to a house.
+const MILLS_FOUND = 0.02;      // chance per look around, for somebody clever at home with copper in hand
+const STEAM_FOUND = 0.02;      // the same for who knows mills and has a good fire
+const STEAM_FUEL = 40;         // needed to start an engine
+const MILL_SPACING = 1.6;
+const ENGINE_SPACING = 3;
+const MILL_RANGE = 1.3;        // how far its water gets
+const WATER_RISES = 0.05;      // per 64 ticks
+const WATER_DRIES = 0.00015;   // per tick
+const ENGINE_BURN = 0.03;      // per tick, on top of the hearth
+const ENGINE_DIGS = 0.4;       // chance per 64 ticks
+const ENGINE_RANGE = 2.2;
+const SMOKE_ROOM = 14;         // fuel that it takes to fill the air above a unit of area
+const SMOG_CLEARS = 0.00005;   // share per tick
+const SMOG_DIMS = 0.45;        // share of the sunlight that the thickest smog takes
+
 /** Ticks that a kind lies around, by Item. */
 const LIFE = [0, STONE_LIFE, STICK_LIFE, BONE_LIFE, LUMP_LIFE, LUMP_LIFE, COPPER_LIFE];
 
@@ -297,6 +314,11 @@ export class Simulation {
     mined = 0;
     smelted = 0;
     burntDown = 0;
+    /** Machines put up so far, and how thick the smoke in the air is, 0 to 1. */
+    invented = 0;
+    smog = 0;
+    /** Water that mills bring, per patch of soil, 0 to 1. It adds to the rain. */
+    readonly water: Float32Array;
     /** What everybody has picked up from others, MEME_COUNT values each, see culture.ts. */
     readonly memes: Float32Array;
     /** Memes thought up and taken over from others, meals given away, seeds sown with care. */
@@ -397,6 +419,7 @@ export class Simulation {
         }
         for (let p = 0; p < patches; p++) this.soil[p] = this.bedrock(p);
         this.coal = f(patches); this.ore = f(patches);
+        this.water = f(patches);
         this.layVeins();
         this.patchEnergy = SOIL_ENERGY * 4 * Math.PI * settings.radius ** 2 / patches;
 
@@ -679,15 +702,84 @@ export class Simulation {
             s.store[id] -= rotten;
             this.litterAt(terrain.cell, rotten);
             if (burning) {
-                s.fuel[id] = Math.max(0, s.fuel[id] - 64 * BURN);
+                this.burn(id, 64 * BURN);
                 if (s.qualities(id).burns && this.random.next() < SPARKS * (1 - s.stone[id] / MAX_STONE)) {
                     this.burntDown++;
                     this.collapse(k);
                     continue;
                 }
             }
+            if (s.runs(id, this.tick)) this.work(id);
             if (s.wood[id] <= 0.3 || (this.disasters.heat[terrain.cell] > BURNING && s.qualities(id).burns)) this.collapse(k);
         }
+    }
+
+    /** Takes fuel out of a hearth and puts the smoke into the air. */
+    private burn(id: number, amount: number): void {
+        const { fuel } = this.structures, burnt = Math.min(fuel[id], amount);
+        fuel[id] -= burnt;
+        this.smog = Math.min(1, this.smog + burnt / (SMOKE_ROOM * 4 * Math.PI * this.settings.radius ** 2));
+    }
+
+    /** What a machine gets done in 64 ticks. */
+    private work(id: number): void {
+        const { structures: s, terrain, random, coal, ore, patchCell } = this, x = s.x[id], y = s.y[id], z = s.z[id];
+        const near = (reach: number) => {
+            const h = terrain.heightAt(x + random.signed() * reach, y + random.signed() * reach, z + random.signed() * reach);
+            return h > 0 ? this.patchOf[terrain.cell] : -1;
+        };
+        if (s.machine[id] === Machine.MILL) {
+            for (let k = 0; k < 8; k++) {
+                const p = near(MILL_RANGE);
+                if (p >= 0) this.water[p] = Math.min(1, this.water[p] + WATER_RISES);
+            }
+            return;
+        }
+        this.burn(id, 64 * ENGINE_BURN);
+        if (random.next() >= ENGINE_DIGS) return;
+        // it feeds itself first, and makes copper out of what is left
+        const hungry = s.fuel[id] <= MAX_FUEL - COAL_FUEL, vein = hungry ? coal : ore;
+        if (!hungry && s.fuel[id] < SMELT_FUEL) return;
+        for (let attempt = 0; attempt < 12; attempt++) {
+            const p = near(ENGINE_RANGE);
+            if (p < 0 || vein[p] < 1) continue;
+            vein[p]--;
+            this.mined++;
+            const o = patchCell[p] * 3, d = terrain.cellDirections, spread = 0.2 / terrain.radius;
+            const px = d[o] + random.signed() * spread, py = d[o + 1] + random.signed() * spread, pz = d[o + 2] + random.signed() * spread;
+            this.earth += terrain.dig(px, py, pz, Math.max(0.04, terrain.heightAt(px, py, pz) - 2 * PIT), 2 * PIT);
+            if (hungry) { s.fuel[id] += COAL_FUEL; return; }
+            this.burn(id, SMELT_FUEL);
+            this.smelted++;
+            const ax = x + random.signed() * 0.3, ay = y + random.signed() * 0.3, az = z + random.signed() * 0.3, h = terrain.heightAt(ax, ay, az);
+            const r = (terrain.radius + h) / Math.sqrt(ax * ax + ay * ay + az * az);
+            if (h > 0) this.items.add(Item.COPPER, ax * r, ay * r, az * r, COPPER_LIFE);
+            return;
+        }
+    }
+
+    /** Somebody at home with copper in hand may turn it into a machine, or find out how. */
+    private tinker(i: number, home: number): void {
+        const { structures: s, random, traits: t } = this, keen = this.habit(i, 'industry'), knows = this.knows[i], curious = t.wits[i] * (1 + 4 * keen);
+        if (this.holding[i] !== Item.COPPER || s.machine[home] !== Machine.NONE || s.finished(home) < 1) return;
+        const hot = s.burning(home, this.tick) && s.fuel[home] >= STEAM_FUEL;
+        if ((knows & Skill.MILLS) === 0) {
+            if (random.next() < MILLS_FOUND * curious) this.discover(i, Skill.MILLS);
+        } else if ((knows & Skill.STEAM) === 0 && hot && random.next() < STEAM_FOUND * curious) this.discover(i, Skill.STEAM);
+        if (random.next() >= 0.1 * keen) return;
+        const x = s.x[home], y = s.y[home], z = s.z[home];
+        const machine = knows & Skill.STEAM && s.fuel[home] >= STEAM_FUEL && !s.hasNear(Machine.ENGINE, x, y, z, ENGINE_SPACING) ? Machine.ENGINE
+            : knows & Skill.MILLS && !s.hasNear(Machine.MILL, x, y, z, MILL_SPACING) ? Machine.MILL : Machine.NONE;
+        if (machine === Machine.NONE) return;
+        s.machine[home] = machine;
+        this.holding[i] = 0;
+        this.demonstrate(i, machine === Machine.MILL ? Skill.MILLS : Skill.STEAM);
+        this.invented++;
+    }
+
+    /** Rain, and what mills add to it. */
+    private moistureAt(cell: number): number {
+        return Math.min(1, this.terrain.moisture[cell] + this.water[this.patchOf[cell]]);
     }
 
     /** What was in the store rots, and the stones lie around again. */
@@ -743,7 +835,9 @@ export class Simulation {
         for (let c = slice; c < heat.length; c += SOIL_SLICES) {
             if (heat[c] > 0) heat[c] = heat[c] < 0.01 ? 0 : heat[c] * COOLING ** SOIL_SLICES;
         }
+        this.smog *= 1 - SMOG_CLEARS;
         for (let p = slice; p < soil.length; p += SOIL_SLICES) {
+            if (this.water[p] > 0) this.water[p] = Math.max(0, this.water[p] - WATER_DRIES * SOIL_SLICES);
             const rotten = this.litter[p] * ROT * SOIL_SLICES;
             this.litter[p] -= rotten;
             // rich soil only washes out slowly
@@ -905,6 +999,7 @@ export class Simulation {
             this.shelter[i] = s.comfort(home);
             this.guard[i] = s.guard(home);
             this.tendFire(i, home, dark || smelts || (hunger > 0.55 && s.store[home] > 0));
+            this.tinker(i, home);
             if (smelts) this.smelt(i, home);
             else if (delivers) {
                 if (builds > 0 && missing) (kind === Item.STICK ? s.wood : s.stone)[home]++;
@@ -922,7 +1017,7 @@ export class Simulation {
                 energy[i] += meal + cooked;
             }
         }
-        const wants = delivers || (dark && hunger < 0.8) || this.sick[i] > 0 || (hunger > 0.5 && s.store[home] > 4);
+        const wants = delivers || (kind === Item.COPPER && s.machine[home] === Machine.NONE && s.finished(home) >= 1 && this.habit(i, 'industry') > 0) || (dark && hunger < 0.8) || this.sick[i] > 0 || (hunger > 0.5 && s.store[home] > 4);
         return wants && d > inside * 0.6 ? home : -1;
     }
 
@@ -1025,7 +1120,7 @@ export class Simulation {
     /** Learns something new, and takes a liking to it. */
     private learn(i: number, skill: number): void {
         this.knows[i] |= skill;
-        const meme = skill === Skill.FIRE ? M.fire : skill === Skill.MINING ? M.mining : -1, o = i * MEME_COUNT + meme;
+        const meme = skill === Skill.FIRE ? M.fire : skill === Skill.MINING ? M.mining : skill >= Skill.MILLS ? M.industry : -1, o = i * MEME_COUNT + meme;
         if (meme >= 0 && this.memes[o] < 0) this.memes[o] = 0.4 + 0.6 * this.random.next();
     }
 
@@ -1475,11 +1570,11 @@ export class Simulation {
 
     /** Share of sunlight that gets through the ash of all disasters. */
     private sky(i: number): number {
-        let light = 1;
+        let light = 1 - SMOG_DIMS * this.smog;
         for (const { ash, direction } of this.disasters.active) {
             if (ash < 0.02) continue;
             const near = (this.x[i] * direction[0] + this.y[i] * direction[1] + this.z[i] * direction[2]) / this.terrain.radius;
-            if (near > 0.2) light = Math.min(light, 1 - 0.85 * ash * Math.min(1, (near - 0.2) * 2.5));
+            if (near > 0.2) light = Math.min(light, 1 - SMOG_DIMS * this.smog - (0.85 - 0.3 * this.smog) * ash * Math.min(1, (near - 0.2) * 2.5));
         }
         return light;
     }
@@ -1665,7 +1760,7 @@ export class Simulation {
         // cold and drought stop growth, unless the body is made for them
         const warmth = 1 - terrain.cold[cell] * (1 - 0.95 * t.hardy[i]);
         if (sun > 0 && e < maxEnergy) {
-            const water = h < 0 ? Math.exp(Math.min(0, h + t.tall[i] * growth[i]) / 0.6) : Math.min(1, terrain.moisture[cell] + 0.1 + 0.9 * t.drought[i]);
+            const water = h < 0 ? Math.exp(Math.min(0, h + t.tall[i] * growth[i]) / 0.6) : Math.min(1, this.moistureAt(cell) + 0.1 + 0.9 * t.drought[i]);
             const soil = this.soil[patch], food = soil / (soil + 0.4 - 0.25 * t.roots[i]);
             const income = LEAF_INCOME * t.photoGain[i] * (t.radius[i] / 0.085) ** 2 * body * sun * this.sky(i) * water * warmth * food * (0.25 + 0.75 * this.foliage(i))
                 / (1 + CROWDING * this.shade[i]) * dt;
@@ -1676,7 +1771,7 @@ export class Simulation {
         if (t.meatGain[i] > 0.05 && e < maxEnergy) {
             e = this.trap(i, e);
             // threads in the ground also find what has already rotted
-            const litter = this.litter[patch], damp = h < 0 ? 0.5 : 0.1 + 0.9 * terrain.moisture[cell];
+            const litter = this.litter[patch], damp = h < 0 ? 0.5 : 0.1 + 0.9 * this.moistureAt(cell);
             const rotten = Math.min(litter * 0.2 * this.patchEnergy,
                 ROT_INCOME * t.appetite[i] * body * litter / (litter + 0.15) * damp * warmth / (1 + CROWDING * this.shade[i]) * dt);
             this.litter[patch] -= rotten / this.patchEnergy;

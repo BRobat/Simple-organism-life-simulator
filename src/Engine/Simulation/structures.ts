@@ -4,13 +4,17 @@ import { M, samePeople } from './culture.ts';
 /** Sticks and stones that a finished hut is made of. */
 export const MAX_WOOD = 6;
 export const MAX_STONE = 8;
-/** Floats per hut for the renderer: place, wood, stone, share of the store that is full, own number 0 to 1, kind, share of fuel plus 1 while it burns. */
-export const STRUCTURE_STRIDE = 9;
+/** Floats per hut for the renderer: place, wood, stone, share of the store that is full, own number 0 to 1, kind, share of fuel plus 1 while it burns, machine plus 0.5 while it runs. */
+export const STRUCTURE_STRIDE = 10;
+/** What can stand next to a house. A mill pumps water, and an engine burns coal to dig and smelt. */
+export const Machine = { NONE: 0, MILL: 1, ENGINE: 2 } as const;
 /** Energy a hearth can keep, as sticks and coal. */
 export const MAX_FUEL = 90;
 
 /** Ticks a fire lasts when nobody looks after it. */
 const EMBERS = 90;
+/** And a machine. */
+const UNTENDED = 900;
 
 /** What a people builds depends on what it believes in, and every kind of house is good at something else. */
 export const HOUSES = ['tent', 'fort', 'longhouse', 'granary', 'earthHouse'] as const;
@@ -68,6 +72,8 @@ export class Structures {
     /** Energy in the wood and coal at the hearth, and the tick at which somebody last kept the fire going. */
     readonly fuel: Float32Array;
     readonly litAt: Int32Array;
+    /** See Machine. */
+    readonly machine: Uint8Array;
     /** Index into HOUSES. */
     readonly kind: Uint8Array;
     /** Tick at which somebody was last inside. */
@@ -84,6 +90,7 @@ export class Structures {
         this.x = f(); this.y = f(); this.z = f(); this.height = f();
         this.wood = f(); this.stone = f(); this.store = f(); this.sign = f(); this.fuel = f();
         this.litAt = new Int32Array(capacity);
+        this.machine = new Uint8Array(capacity);
         this.usedAt = new Int32Array(capacity);
         this.kind = new Uint8Array(capacity);
         this.free = Int32Array.from({ length: capacity }, (_, i) => capacity - 1 - i);
@@ -101,6 +108,7 @@ export class Structures {
         this.wood[id] = 1;
         this.stone[id] = this.store[id] = this.fuel[id] = 0;
         this.litAt[id] = -EMBERS;
+        this.machine[id] = Machine.NONE;
         this.sign[id] = sign;
         this.kind[id] = kind;
         this.usedAt[id] = tick;
@@ -133,6 +141,20 @@ export class Structures {
     /** Whether there is a fire. It goes out a while after the last one has left. */
     burning(id: number, tick: number): boolean {
         return this.fuel[id] > 0 && tick - this.litAt[id] < EMBERS;
+    }
+
+    /** Whether its machine works right now. Nothing runs for long without somebody who looks after it, and an engine needs fuel. */
+    runs(id: number, tick: number): boolean {
+        return this.machine[id] !== Machine.NONE && tick - this.usedAt[id] < UNTENDED && (this.machine[id] === Machine.MILL || this.fuel[id] > 0);
+    }
+
+    /** Whether there is a machine of this kind closer than this. */
+    hasNear(machine: number, x: number, y: number, z: number, reach: number): boolean {
+        for (let k = 0; k < this.count; k++) {
+            const id = this.ids[k];
+            if (this.machine[id] === machine && (this.x[id] - x) ** 2 + (this.y[id] - y) ** 2 + (this.z[id] - z) ** 2 < reach * reach) return true;
+        }
+        return false;
     }
 
     /** How far it is finished, 0 to 1. */

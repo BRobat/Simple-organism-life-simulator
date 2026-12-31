@@ -53,6 +53,7 @@ export default class Planet {
             transparent: true,
             depthWrite: false,
             uniforms: {
+                uSmog: new THREE.Uniform(0),
                 uSunDirection: new THREE.Uniform(new THREE.Vector3(1, 0, 0)),
                 uAtmosphereTwilightColor: new THREE.Uniform(new THREE.Color(tint.r, tint.g + 0.4, tint.b + 0.4)),
                 uAtmosphereDayColor: new THREE.Uniform(new THREE.Color(tint.r, tint.g, tint.b + 0.3)),
@@ -247,7 +248,8 @@ export default class Planet {
         attribute.needsUpdate = true
     }
 
-    update(sunDirection: THREE.Vector3, disasters: DisasterState[]): void {
+    update(sunDirection: THREE.Vector3, disasters: DisasterState[], smog: number): void {
+        this.atmosphereMaterial.uniforms['uSmog'].value = smog
         const thickest = [...disasters].sort((a, b) => b.ash - a.ash)
         this.ash.value.forEach((cloud, i) => {
             const disaster = thickest[i]

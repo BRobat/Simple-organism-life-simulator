@@ -18,7 +18,10 @@ export default class LightSource {
         new Engine().scene.add(this.sun, this.sun.target, this.headlight, new THREE.AmbientLight(0x99aacc, 0.35))
     }
 
-    update(sunDirection: THREE.Vector3, camera: THREE.PerspectiveCamera, radius: number) {
+    update(sunDirection: THREE.Vector3, camera: THREE.PerspectiveCamera, radius: number, smog: number) {
+        // smoke takes some of the light, and most of the blue
+        this.sun.intensity = 2.2 * (1 - 0.35 * smog)
+        this.sun.color.setRGB(1, 0.905 - 0.15 * smog, 0.745 - 0.35 * smog)
         this.headlight.position.copy(camera.position)
         this.aim(sunDirection, groundInView(camera, radius), radius)
     }

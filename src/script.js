@@ -179,8 +179,9 @@ byId('restartAction').addEventListener('click', () => {
 const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting', 'growing', 'dormant']
 const PLANTS = { herb: 'herb or bush', tree: 'tree', cactus: 'cactus', seaweed: 'seaweed', mushroom: 'mushroom', trap: 'meat-eating plant' }
 const TOOLS_HELD = ['nothing', 'a stone', 'a stick', 'a bone', 'coal', 'copper ore', 'a copper axe']
-const TRICKS = ['cracking armor', 'reaching high', 'clubbing', 'making fire', 'mining', 'smelting']
+const TRICKS = ['cracking armor', 'reaching high', 'clubbing', 'making fire', 'mining', 'smelting', 'windmills', 'steam engines']
 const known = (knows) => TRICKS.filter((_, k) => knows >> k & 1).join(', ') || 'nothing yet'
+const MACHINES = [, 'windmill', 'steam engine']
 const HOUSE_NAMES = { tent: 'tents', fort: 'forts', longhouse: 'longhouses', granary: 'granaries', earthHouse: 'earth houses' }
 /** A people is named after the colour of its sign. */
 const peopleName = (hue) => {
@@ -267,6 +268,10 @@ const worldRows = () => {
         row('at home', stats.atHome),
         row('food in store', Math.round(stats.inStore)),
         row('earth moved', Math.round(stats.earth)),
+        title('Industry'),
+        row('windmills', stats.mills),
+        row('steam engines', stats.engines),
+        row('smoke in the air', `${Math.round(stats.smog * 100)}%`),
         title('Fire and copper'),
         row('hearths burning', stats.fires),
         row('wood and coal kept', Math.round(stats.fuel)),
@@ -299,6 +304,7 @@ const critterRows = (critter) => {
             row('sticks', Math.ceil(critter.home.wood)),
             row('stones', Math.round(critter.home.stone)),
             row('food', Math.round(critter.home.store)),
+            ...(critter.home.machine ? [row(MACHINES[critter.home.machine], critter.home.runs ? 'running' : 'stands still')] : []),
             row('fire', `${critter.home.burning ? 'burning' : 'out'}, ${Math.round(critter.home.fuel)} fuel`),
         ] : []),
         ...(critter.memes[M.sign] >= 0 ? [
