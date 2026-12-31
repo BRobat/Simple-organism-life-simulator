@@ -5,7 +5,7 @@ import { BUDGETED, G, GENE_COUNT, PLANT_BUDGETED, ROOTED, SAFE_LAND, SAFE_SWIM, 
 import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
 import { M, MEME_COUNT, bend, samePeople } from '../src/Engine/Simulation/culture.ts';
-import { MAX_WOOD } from '../src/Engine/Simulation/structures.ts';
+import { HOUSES, MAX_WOOD, QUALITIES, houseFor } from '../src/Engine/Simulation/structures.ts';
 import { Item, bitOf } from '../src/Engine/Simulation/items.ts';
 import { Random } from '../src/Engine/Simulation/random.ts';
 import { PLANT_STRIDE } from '../src/Engine/Simulation/body.ts';
@@ -746,7 +746,7 @@ test('builders put up huts and mend them, others do not, and empty huts fall apa
     assert.ok(Array.from(s.alive.subarray(0, s.population)).some((i) => s.shelter[i] > 0), 'somebody is at home');
 
     for (const i of s.alive.slice(0, s.population)) if (!s.traits.rooted[i]) s.hp[i] = 0;
-    for (const id of huts.ids.subarray(0, huts.count)) huts.wood[id] = Math.min(huts.wood[id], 1);
+    for (const id of huts.ids.subarray(0, huts.count)) huts.wood[id] = Math.min(huts.wood[id], 0.6);
     run(s, 4000);
     assert.equal(huts.count, 0, 'ruins are gone');
 });
@@ -775,4 +775,25 @@ test('critters move earth without leaving cracks, and everybody stays on the gro
         const a = v % side, b = Math.floor(v / side) % side;
         if (a === 0 || b === 0 || a === side - 1 || b === side - 1) assert.equal(terrain.heights[v], before[v]);
     }
+});
+
+test('what a people builds depends on what it believes in', () => {
+    const cases = [
+        [{}, 'tent'], [{ caution: 0.9 }, 'fort'], [{ sharing: 0.9 }, 'longhouse'], [{ storing: 0.9 }, 'granary'], [{ earthworks: 0.9 }, 'earthHouse'],
+    ] as const;
+    for (const [beliefs, house] of cases) {
+        const memes = new Float32Array(MEME_COUNT).fill(-1);
+        for (const [name, value] of Object.entries(beliefs)) memes[M[name as keyof typeof M]] = value;
+        assert.equal(HOUSES[houseFor(memes, 0)], house);
+    }
+    // every kind is better than a tent at something
+    for (const house of HOUSES.slice(1)) {
+        const q = QUALITIES[house], tent = QUALITIES.tent;
+        assert.ok(q.walls > tent.walls || q.comfort > tent.comfort || q.room > tent.room || q.lasts > tent.lasts, house);
+    }
+    const { s, release } = village({ building: 0.95, caution: 0.95 });
+    release(lowland(s));
+    run(s, 1000);
+    const kinds = Array.from(s.structures.ids.subarray(0, s.structures.count), (id) => HOUSES[s.structures.kind[id]]);
+    assert.ok(kinds.length > 0 && kinds.filter((kind) => kind === 'fort').length > kinds.length / 2, kinds.join());
 });

@@ -1,4 +1,6 @@
 import { M, MEMES, MEME_COUNT } from './culture.ts';
+import { HOUSES } from './structures.ts';
+import type { House } from './structures.ts';
 import { G, GENE_COUNT, GENES } from './genes.ts';
 import type { GeneName, Traits } from './genes.ts';
 import { BODY_SHAPE, PLANT_STRIDE, writeBody, writePlant } from './body.ts';
@@ -47,6 +49,8 @@ export interface Stats {
     ideas: number;
     /** Huts that stand, animals at home in one right now, energy in all stores, and earth moved so far. */
     huts: number;
+    /** The same by kind, see HOUSES. */
+    houses: number[];
     atHome: number;
     inStore: number;
     earth: number;
@@ -85,7 +89,7 @@ export interface CritterInfo {
     holding: number;
     knows: number;
     /** The hut it lives in: sticks, stones and energy in the store. */
-    home?: { wood: number; stone: number; store: number };
+    home?: { house: House; wood: number; stone: number; store: number };
     /** By MEMES, -1 for those it has not got. */
     memes: number[];
 }
@@ -135,7 +139,12 @@ export class SnapshotWriter {
         const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
         const { previous, phase, seen } = this;
         let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0, holding = 0, atHome = 0, inStore = 0;
-        for (let k = 0; k < s.structures.count; k++) inStore += s.structures.store[s.structures.ids[k]];
+        const houses = HOUSES.map(() => 0);
+        for (let k = 0; k < s.structures.count; k++) {
+            const id = s.structures.ids[k];
+            inStore += s.structures.store[id];
+            houses[s.structures.kind[id]]++;
+        }
         const peoples = new Array<number>(PEOPLES).fill(0), customs = MEMES.map(() => 0), carriers = MEMES.map(() => 0);
         const knowing: Stats['knowing'] = [0, 0, 0];
         const plants = { tree: 0, cactus: 0, seaweed: 0, mushroom: 0, trap: 0, herb: 0 };
@@ -222,7 +231,7 @@ export class SnapshotWriter {
                 plantBirths: s.plantBirths, plantDeaths: s.plantDeaths, plantsEaten: s.plantsEaten, tookRoot: s.tookRoot, pulledUp: s.pulledUp,
                 trees: plants.tree, cacti: plants.cactus, seaweeds: plants.seaweed, mushrooms: plants.mushroom, traps: plants.trap,
                 peoples, customs: customs.map((sum, m) => carriers[m] ? sum / carriers[m] : 0), carriers,
-                huts: s.structures.count, atHome, inStore, earth: s.earth,
+                huts: s.structures.count, houses, atHome, inStore, earth: s.earth,
                 ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted,
                 holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: [s.items.counts[1], s.items.counts[2], s.items.counts[3]],
                 sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.disasters.eruptions, impacts: s.disasters.impacts,
@@ -243,7 +252,7 @@ export function describe(s: Simulation, uid: number): CritterInfo | undefined {
         generation: s.generation[i], activity: s.activity[i], sick: s.sick[i] > 0,
         plant: s.traits.rooted[i] ? plantKind(s, i) : undefined, ripe: s.ripe[i],
         holding: s.holding[i], knows: s.knows[i],
-        home: s.homeOf(i) >= 0 ? { wood: s.structures.wood[s.home[i]], stone: s.structures.stone[s.home[i]], store: s.structures.store[s.home[i]] } : undefined,
+        home: s.homeOf(i) >= 0 ? { house: HOUSES[s.structures.kind[s.home[i]]], wood: s.structures.wood[s.home[i]], stone: s.structures.stone[s.home[i]], store: s.structures.store[s.home[i]] } : undefined,
         memes: Array.from(s.memes.subarray(i * MEME_COUNT, (i + 1) * MEME_COUNT)),
     };
 }

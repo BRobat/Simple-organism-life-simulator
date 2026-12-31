@@ -5,7 +5,7 @@ import { M, MEME_COUNT, bend, copyMeme, inventMeme, reason, samePeople } from '.
 import type { MemeName } from './culture.ts';
 import { Grid } from './grid.ts';
 import { Item, Items, bitOf } from './items.ts';
-import { MAX_STONE, MAX_WOOD, Structures } from './structures.ts';
+import { MAX_STONE, MAX_WOOD, Structures, houseFor } from './structures.ts';
 import { Random } from './random.ts';
 import { Terrain } from './terrain.ts';
 import type { Brush, Vec3 } from './terrain.ts';
@@ -130,7 +130,6 @@ const BONE_FORCE = 1;          // that much more damage
 const HUT_DENSITY = 0.3;       // most of them per unit of area
 const HUT_SPACING = 0.55;
 const HOME_RANGE = 2.2;        // how far away a home is still a home
-const INSIDE = 0.35;
 const ABANDONED = 600;         // ticks that a hut has to stand empty before others may move in
 const BREAKS_OFF = 0.03;       // chance per bite of a tree that a builder takes a stick with it
 const FOUNDING = 0.02;         // chance per look around to start a hut, with a stick in hand
@@ -612,13 +611,13 @@ export class Simulation {
             const id = s.ids[k];
             // nobody sweeps the leaves out of an empty one
             const neglect = this.tick - s.usedAt[id] > ABANDONED ? 3 : 1;
-            s.wood[id] -= 64 / WOOD_LASTS * neglect * (0.5 + 0.5 * s.comfort(id));
+            s.wood[id] -= 64 / WOOD_LASTS * neglect / s.qualities(id).lasts * (0.5 + 0.5 * s.finished(id));
             s.stone[id] = Math.max(0, s.stone[id] - 64 / STONE_LASTS);
-            const rotten = s.store[id] * STORE_ROT * 64;
+            const rotten = s.store[id] * STORE_ROT * 64 * s.qualities(id).rot;
             terrain.heightAt(s.x[id], s.y[id], s.z[id]);
             s.store[id] -= rotten;
             this.litterAt(terrain.cell, rotten);
-            if (s.wood[id] <= 0.3 || this.disasters.heat[terrain.cell] > BURNING) this.collapse(k);
+            if (s.wood[id] <= 0.3 || (this.disasters.heat[terrain.cell] > BURNING && s.qualities(id).burns)) this.collapse(k);
         }
     }
 
@@ -791,7 +790,7 @@ export class Simulation {
             }
             // nobody around has one, so somebody has to begin
             if (home < 0 && kind === Item.STICK && this.height[i] > 0.02 && random.next() < FOUNDING * builds && s.nearest(px, py, pz, HUT_SPACING) < 0) {
-                home = s.found(px, py, pz, this.height[i], sign, this.tick);
+                home = s.found(px, py, pz, this.height[i], sign, houseFor(this.memes, i * MEME_COUNT), this.tick);
                 if (home < 0) return -1;
                 this.settleIn(i, home);
                 this.holding[i] = 0;
@@ -803,10 +802,11 @@ export class Simulation {
         if (d > HOME_RANGE * 1.5) return this.home[i] = -1;
         const missing = kind === Item.STICK ? s.wood[home] < MAX_WOOD - 1 : kind === Item.STONE && s.stone[home] < MAX_STONE - 1;
         const delivers = builds > 0 && missing;
-        if (d < INSIDE) {
+        const inside = s.qualities(home).inside;
+        if (d < inside) {
             s.usedAt[home] = this.tick;
             this.shelter[i] = s.comfort(home);
-            this.guard[i] = Math.min(1, s.stone[home] / MAX_STONE);
+            this.guard[i] = s.guard(home);
             if (delivers) {
                 if (kind === Item.STICK) s.wood[home]++; else s.stone[home]++;
                 this.holding[i] = 0;
@@ -821,7 +821,7 @@ export class Simulation {
             }
         }
         const wants = delivers || (dark && hunger < 0.8) || this.sick[i] > 0 || (hunger > 0.5 && s.store[home] > 4);
-        return wants && d > INSIDE * 0.6 ? home : -1;
+        return wants && d > inside * 0.6 ? home : -1;
     }
 
     /**

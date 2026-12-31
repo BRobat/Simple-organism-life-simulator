@@ -1,11 +1,46 @@
 import { Grid } from './grid.ts';
-import { samePeople } from './culture.ts';
+import { M, samePeople } from './culture.ts';
 
 /** Sticks and stones that a finished hut is made of. */
 export const MAX_WOOD = 6;
 export const MAX_STONE = 8;
-/** Floats per hut for the renderer: place, wood, stone, share of the store that is full, sign, own number 0 to 1. */
-export const STRUCTURE_STRIDE = 8;
+/** Floats per hut for the renderer: place, wood, stone, share of the store that is full, sign, own number 0 to 1, kind. */
+export const STRUCTURE_STRIDE = 9;
+
+/** What a people builds depends on what it believes in, and every kind of house is good at something else. */
+export const HOUSES = ['tent', 'fort', 'longhouse', 'granary', 'earthHouse'] as const;
+export type House = typeof HOUSES[number];
+
+interface Qualities {
+    /** How well it shelters those inside, and how far around it that is. */
+    comfort: number;
+    inside: number;
+    /** Protection it gives without a single stone, 0 to 1. */
+    walls: number;
+    /** Size of the store, and how fast what is in there rots. */
+    room: number;
+    rot: number;
+    /** How long it lasts. */
+    lasts: number;
+    burns: boolean;
+}
+const PLAIN: Qualities = { comfort: 0.85, inside: 0.35, walls: 0, room: 1, rot: 1, lasts: 1, burns: true };
+export const QUALITIES: Record<House, Qualities> = {
+    tent: PLAIN,
+    fort: { ...PLAIN, walls: 0.6, room: 0.5 },
+    longhouse: { ...PLAIN, comfort: 1.3, inside: 0.55 },
+    granary: { ...PLAIN, comfort: 0.6, room: 3, rot: 0.25 },
+    earthHouse: { ...PLAIN, lasts: 2.5, burns: false },
+};
+
+/** The house that suits somebody with these memes, which start at `o`. Those who hold nothing dear live in tents. */
+export function houseFor(memes: ArrayLike<number>, o: number): number {
+    const either = (a: number, b: number) => Math.max(memes[o + a], memes[o + b]) - 0.17;
+    const scores = [
+        0.4, either(M.fierceness, M.caution), either(M.togetherness, M.sharing), either(M.storing, M.planting), memes[o + M.earthworks],
+    ];
+    return scores.indexOf(Math.max(...scores));
+}
 
 const GRID_CELL = 1;
 
@@ -25,6 +60,8 @@ export class Structures {
     /** Energy in the store. */
     readonly store: Float32Array;
     readonly sign: Float32Array;
+    /** Index into HOUSES. */
+    readonly kind: Uint8Array;
     /** Tick at which somebody was last inside. */
     readonly usedAt: Int32Array;
     private readonly free: Int32Array;
@@ -39,12 +76,13 @@ export class Structures {
         this.x = f(); this.y = f(); this.z = f(); this.height = f();
         this.wood = f(); this.stone = f(); this.store = f(); this.sign = f();
         this.usedAt = new Int32Array(capacity);
+        this.kind = new Uint8Array(capacity);
         this.free = Int32Array.from({ length: capacity }, (_, i) => capacity - 1 - i);
         this.grid = new Grid(extent, GRID_CELL, capacity);
     }
 
     /** Puts up a hut with its first stick. Returns its id, or -1 when there is no room for more. */
-    found(x: number, y: number, z: number, height: number, sign: number, tick: number): number {
+    found(x: number, y: number, z: number, height: number, sign: number, kind: number, tick: number): number {
         if (this.count >= this.capacity) return -1;
         const id = this.free[this.capacity - 1 - this.count];
         this.ids[this.count++] = id;
@@ -54,6 +92,7 @@ export class Structures {
         this.wood[id] = 1;
         this.stone[id] = this.store[id] = 0;
         this.sign[id] = sign;
+        this.kind[id] = kind;
         this.usedAt[id] = tick;
         // there are few, and the next one looking for a place has to know
         this.index();
@@ -72,14 +111,28 @@ export class Structures {
         this.grid.build(this.ids, this.count, this.x, this.y, this.z);
     }
 
-    /** Energy the store can hold. */
-    room(id: number): number {
-        return 40 + 25 * this.wood[id];
+    qualities(id: number): Qualities {
+        return QUALITIES[HOUSES[this.kind[id]]];
     }
 
-    /** How well it shelters, 0 to 1. */
-    comfort(id: number): number {
+    /** Energy the store can hold. */
+    room(id: number): number {
+        return (40 + 25 * this.wood[id]) * this.qualities(id).room;
+    }
+
+    /** How far it is finished, 0 to 1. */
+    finished(id: number): number {
         return Math.min(1, this.wood[id] / (MAX_WOOD - 2));
+    }
+
+    /** How well it shelters, about 0 to 1. */
+    comfort(id: number): number {
+        return this.finished(id) * this.qualities(id).comfort;
+    }
+
+    /** How well it protects from enemies, 0 to 1. */
+    guard(id: number): number {
+        return Math.min(1, this.stone[id] / MAX_STONE + this.finished(id) * this.qualities(id).walls);
     }
 
     /** The nearest hut within reach: of anybody, or only of the people with this sign or left empty before a tick. -1 if there is none. */

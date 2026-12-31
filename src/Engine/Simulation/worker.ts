@@ -128,7 +128,7 @@ function loop(): void {
         for (let k = 0; k < huts.count; k++) {
             const id = huts.ids[k];
             standing.set([huts.x[id], huts.y[id], huts.z[id], huts.wood[id], huts.stone[id], huts.store[id] / huts.room(id), huts.sign[id],
-                huts.uid[id] * 0.618034 % 1], k * STRUCTURE_STRIDE);
+                huts.uid[id] * 0.618034 % 1, huts.kind[id]], k * STRUCTURE_STRIDE);
         }
         post({ type: 'structures', structures: standing, room: huts.capacity }, [standing.buffer]);
         const { soil, patchOf } = s;

@@ -2,6 +2,7 @@ import Engine from './Engine/engine.ts'
 import Preview from './Engine/World/preview.ts'
 import { GENES, G, SAFE_LAND, SAFE_SWIM } from './Engine/Simulation/genes.ts'
 import { MEMES, M, reason } from './Engine/Simulation/culture.ts'
+import { HOUSES } from './Engine/Simulation/structures.ts'
 import { PEOPLES } from './Engine/Simulation/snapshot.ts'
 import { generateName } from './Engine/Utils/name-generator.ts'
 
@@ -180,6 +181,7 @@ const PLANTS = { herb: 'herb or bush', tree: 'tree', cactus: 'cactus', seaweed: 
 const TOOLS_HELD = ['nothing', 'a stone', 'a stick', 'a bone']
 const TRICKS = ['cracking armor', 'reaching high', 'clubbing']
 const known = (knows) => TRICKS.filter((_, k) => knows >> k & 1).join(', ') || 'nothing yet'
+const HOUSE_NAMES = { tent: 'tents', fort: 'forts', longhouse: 'longhouses', granary: 'granaries', earthHouse: 'earth houses' }
 /** A people is named after the colour of its sign. */
 const peopleName = (hue) => {
     const k = Math.floor(hue * PEOPLES) % PEOPLES, name = generateName((k * 0.618) % 1, (k * 0.381) % 1, (k * 0.271) % 1)
@@ -261,7 +263,7 @@ const worldRows = () => {
         row('meals shared', stats.gifts),
         row('seeds planted', stats.planted),
         title('Building'),
-        row('huts', stats.huts),
+        ...HOUSES.map((house, k) => row(HOUSE_NAMES[house], stats.houses[k])),
         row('at home', stats.atHome),
         row('food in store', Math.round(stats.inStore)),
         row('earth moved', Math.round(stats.earth)),
@@ -286,6 +288,7 @@ const critterRows = (critter) => {
         ...(plant && traits.fruit > 0 ? [row('fruit', bar(critter.ripe / traits.fruit))] : []),
         ...(critter.home ? [
             title('Home'),
+            row('kind', readable(critter.home.house)),
             row('sticks', Math.ceil(critter.home.wood)),
             row('stones', Math.round(critter.home.stone)),
             row('food', Math.round(critter.home.store)),
