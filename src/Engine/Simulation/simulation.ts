@@ -120,7 +120,7 @@ const STONE_LIFE = 40000;
 const ITEM_SIGHT = 0.6;
 const DISCOVERY = 0.05;        // chance per use, for somebody very clever who does not know yet
 const IMITATION = 0.3;         // chance per look at somebody who shows how
-const TELLING = 0.03;          // chance per look around that a neighbour explains something, among those with culture
+const TELLING = 0.1;           // chance per look around that a neighbour explains something, among those with culture
 const SHOWING = 25;            // ticks a use can be seen
 const WEAR = 0.012;            // chance per blow that a tool breaks. Bites come every tick, and count for less
 const STONE_CRACKS = 0.7;      // share of the armor it takes away
@@ -152,13 +152,13 @@ const COOKING = 0.5;           // extra energy out of a meal, paid by the fire
 const SMOKE = 0.3;             // how fast food rots over a fire, relative to usual
 const FIRE_GUARD = 0.2;        // animals are afraid of it
 const SPARKS = 0.0015;         // chance per 64 ticks that it sets the house on fire, without stones around it
-const FIRE_FOUND = 0.004;      // chance per look around, for somebody clever who has a home and a stone in hand
+const FIRE_FOUND = 0.008;      // chance per look around, for somebody clever who has a home and a stone in hand
 const LAVA_SHOWS = 0.05;       // the same with a stick on hot rock
 
 // Ore and coal lie in veins under some patches of the land, and run out.
 const VEIN_SIZE = 14;          // pieces in the best patches
 const OUTCROPS = 0.15;         // share of the room that lumps fill which come to light by themselves
-const MINING_FOUND = 0.02;     // chance per look around, for somebody clever who makes fire, with a stone on top of a vein
+const MINING_FOUND = 0.08;     // chance per look around, for somebody clever who makes fire, with a stone on top of a vein
 const SMELTING_FOUND = 0.01;   // the same at a fire with ore in hand
 const MINE_CHANCE = 0.25;      // per look around
 const MINE_COST = 0.5;         // energy per piece
