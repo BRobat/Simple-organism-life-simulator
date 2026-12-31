@@ -85,8 +85,8 @@ const PLANT_UPKEEP = 0.05;
 const DORMANT = 0.25;          // share of the upkeep that is left at night
 const ROT_YIELD = 0.6;         // there is less in it than in fresh meat
 const CROWDING = 3;            // how much taller neighbours cut the light
-const MUSHROOM_ROOM = 0.14;   // the same for mushrooms
-const ELBOW_ROOM = 0.16;      // no seed sprouts closer than this to another plant, and further from wide ones
+const MUSHROOM_ROOM = 0.18;   // the same for mushrooms
+const ELBOW_ROOM = 0.185;     // no seed sprouts closer than this to another plant, and further from wide ones
 const GROWTH_COST = 16;        // energy for each unit of mass
 const RIPENING = 0.0012;       // share of the full fruit
 const SEED_LIFE = 700;         // ticks an animal carries a seed for, at most
@@ -188,13 +188,14 @@ const SMOG_CLEARS = 0.00005;   // share per tick
 const SMOG_DIMS = 0.45;        // share of the sunlight that the thickest smog takes
 
 // Filth. Everybody leaves some, and where too many live it makes them ill and few are born.
-const FILTH = 0.0011;          // per look around, for a body of mass 1 on a unit of area
+const FILTH = 0.0015;          // per look around, for a body of mass 1 on a unit of area
 const CARRION = 0.05;          // per unit of rotting meat
 const FILTH_FADES = 0.0005;    // share per tick on dry land. Rain doubles it
 const TIDE = 4;                // times faster in the sea
 const PLAGUE = 0.0006;         // chance per look around to fall ill where the filth is 1
 const BARREN = 6;              // that many times longer between broods there. It hardly matters while the place is half clean
 const MANURE = 0.1;            // soil out of filth
+const SQUALOR = 0.1;           // health lost per tick for everything above 1, the weakest first
 const SWEEPS = 0.03;           // share of it that the cleanest dig in per look around
 
 // War. A grudge grows with everything one people suffers from another, and fades when nothing happens.
@@ -1772,6 +1773,12 @@ export class Simulation {
                 if (hp[i] <= 0) { energy[i] = e; return Cause.DISEASE; }
                 if (--this.sick[i] === 0) this.sick[i] = -RECOVERED_TICKS;
             }
+        }
+        const squalor = this.filth[this.patchOf[this.cell[i]]] - 1;
+        // whoever was bitten to death here did not die of the dirt
+        if (squalor > 0 && hp[i] > 0) {
+            hp[i] -= SQUALOR * Math.min(1, this.settings.disease) * squalor * (1 - 0.7 * t.resistance[i]);
+            if (hp[i] <= 0) { energy[i] = e; return Cause.DISEASE; }
         }
         if (this.disasters.heat[this.cell[i]] > BURNING) {
             hp[i] -= 2;

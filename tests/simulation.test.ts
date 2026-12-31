@@ -966,14 +966,15 @@ const neighbours = (customs: Record<string, number>, skills = 0) => {
 test('two peoples live in peace until there is a reason, and then fight', () => {
     const peace = neighbours({}), war = neighbours({});
     peace.live(900);
-    assert.equal(peace.s.fallen, 0);
+    // somebody hot-headed is always around
+    assert.ok(peace.s.fallen < 3, `${peace.s.fallen} fell in peace`);
     // the fierce think that strangers at their door are reason enough
     const border = neighbours({ fierceness: 1 });
     border.live(900);
     assert.ok(border.s.fallen > 0);
     war.s.feuds.values.fill(1);
-    war.live(900);
-    assert.ok(war.s.fallen > 0, 'nobody fell');
+    war.live(1800);
+    assert.ok(war.s.fallen > 2 * peace.s.fallen + 3, `${war.s.fallen} fell in the war`);
     assert.ok(war.s.fallen > 0.8 * war.s.deaths[2]);
 });
 

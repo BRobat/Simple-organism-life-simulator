@@ -106,7 +106,7 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 ### Filth
 
 - Every animal leaves `filth` on its patch of soil, the heavier the more, and so do carcasses. It fades in a few minutes, twice as fast where it rains and four times in the sea. 1 is what makes a place unhealthy.
-- It keeps planets from filling up to the limit in the settings: broods take longer (7 times at 1, hardly at a half), wounds heal slower, disease breaks out by itself and spreads faster. Animals steer away from it.
+- It keeps planets from filling up to the limit in the settings: broods take longer (7 times at 1, hardly at a half), wounds heal slower, disease breaks out by itself and spreads faster. Above 1 it also wears down health, which the young survive least. Animals steer away from it.
 - `cleanliness` makes them sweep it into the soil around them, so a clean village can be denser than a herd.
 
 ### War
