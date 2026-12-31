@@ -1,6 +1,6 @@
 import { G, GENE_COUNT, GENES } from './genes.ts';
 import type { GeneName, Traits } from './genes.ts';
-import { BODY_SHAPE, writeBody } from './body.ts';
+import { BODY_SHAPE, PLANT_STRIDE, writeBody, writePlant } from './body.ts';
 import { CAUSES, KIN_DISTANCE_SQ } from './simulation.ts';
 import type { Simulation } from './simulation.ts';
 import type { Vec3 } from './terrain.ts';
@@ -13,7 +13,21 @@ export const StateBit = { WATER: 1, CORPSE: 2, SELECTED: 4, ASLEEP: 8, SICK: 16,
 
 export interface Stats {
     tick: number;
+    /** Animals alive. */
     population: number;
+    plants: number;
+    plantBirths: number;
+    plantDeaths: number;
+    /** Plants that were eaten up. */
+    plantsEaten: number;
+    tookRoot: number;
+    pulledUp: number;
+    /** Plants by kind. The rest are herbs and bushes. */
+    trees: number;
+    cacti: number;
+    seaweeds: number;
+    mushrooms: number;
+    traps: number;
     corpses: number;
     births: number;
     deaths: Record<typeof CAUSES[number], number>;
@@ -39,6 +53,20 @@ export interface CritterInfo {
     generation: number;
     activity: number;
     sick: boolean;
+    /** What kind of plant it is, if it is one. */
+    plant?: PlantKind;
+    /** Energy in ripe fruit. */
+    ripe: number;
+}
+
+export type PlantKind = 'mushroom' | 'trap' | 'seaweed' | 'tree' | 'cactus' | 'herb';
+
+/** The kinds have no meaning to the simulation: they are names for what the genes happen to make. */
+export function plantKind({ traits: t, inWater }: Simulation, i: number): PlantKind {
+    if (t.meatGain[i] > t.photoGain[i]) return t.damage[i] > 0 ? 'trap' : 'mushroom';
+    if (inWater[i]) return 'seaweed';
+    if (t.tall[i] > 0.32) return 'tree';
+    return t.armor[i] > 0.3 ? 'cactus' : 'herb';
 }
 
 /**
@@ -58,15 +86,30 @@ export class SnapshotWriter {
         this.seen = new Int32Array(simulation.capacity);
     }
 
-    /** Fills `out` and returns the number of records and the totals. */
+    /** Packs all plants, which stand still and so need no previous position. Returns their number. */
+    writePlants(out: Float32Array, selected: number): number {
+        const s = this.simulation;
+        let o = 0;
+        for (let k = 0; k < s.population; k++) {
+            const i = s.alive[k];
+            if (s.traits.rooted[i] === 0) continue;
+            writePlant(s, i, selected, out, o);
+            o += PLANT_STRIDE;
+        }
+        return o / PLANT_STRIDE;
+    }
+
+    /** Fills `out` with all animals and corpses, and returns the number of records and the totals. */
     write(out: Float32Array, selected: number): { count: number; stats: Stats } {
         const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
         const { previous, phase, seen } = this;
         let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0;
+        const plants = { tree: 0, cactus: 0, seaweed: 0, mushroom: 0, trap: 0, herb: 0 };
         let o = 0;
 
-        for (let k = 0; k < s.population; k++, o += STRIDE) {
+        for (let k = 0; k < s.population; k++) {
             const i = s.alive[k], p = i * 3, g = i * GENE_COUNT;
+            if (traits.rooted[i] === 1) { plants[plantKind(s, i)]++; continue; }
             if (seen[i] !== uid[i]) {
                 seen[i] = uid[i];
                 previous[p] = x[i]; previous[p + 1] = y[i]; previous[p + 2] = z[i];
@@ -96,12 +139,13 @@ export class SnapshotWriter {
             writeBody(s, i, out, o + 16);
             out[o + 27] = s.activity[i];
 
-            const sun = s.eaten[p], plants = s.eaten[p + 1], meat = s.eaten[p + 2];
-            if (sun > plants && sun > meat) sunFeeders++;
-            else if (plants > meat) grazers++;
+            const sun = s.eaten[p], leaves = s.eaten[p + 1], meat = s.eaten[p + 2];
+            if (sun > leaves && sun > meat) sunFeeders++;
+            else if (leaves > meat) grazers++;
             else meatEaters++;
             swimming += s.inWater[i];
             if (s.sick[i] > 0) sick++;
+            o += STRIDE;
         }
 
         for (let k = 0; k < s.corpses; k++, o += STRIDE) {
@@ -123,10 +167,12 @@ export class SnapshotWriter {
         }
 
         return {
-            count: s.population + s.corpses,
+            count: o / STRIDE,
             stats: {
-                tick: s.tick, population: s.population, corpses: s.corpses, births: s.births,
+                tick: s.tick, population: s.animals, plants: s.plants, corpses: s.corpses, births: s.births,
                 deaths: Object.fromEntries(CAUSES.map((name, c) => [name, s.deaths[c]])) as Stats['deaths'],
+                plantBirths: s.plantBirths, plantDeaths: s.plantDeaths, plantsEaten: s.plantsEaten, tookRoot: s.tookRoot, pulledUp: s.pulledUp,
+                trees: plants.tree, cacti: plants.cactus, seaweeds: plants.seaweed, mushrooms: plants.mushroom, traps: plants.trap,
                 sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.disasters.eruptions, impacts: s.disasters.impacts,
             },
         };
@@ -143,6 +189,7 @@ export function describe(s: Simulation, uid: number): CritterInfo | undefined {
         traits: Object.fromEntries(Object.entries(s.traits).map(([name, values]) => [name, values[i]])) as unknown as Traits,
         energy: s.energy[i], hp: s.hp[i], age: s.age[i], growth: s.growth[i],
         generation: s.generation[i], activity: s.activity[i], sick: s.sick[i] > 0,
+        plant: s.traits.rooted[i] ? plantKind(s, i) : undefined, ripe: s.ripe[i],
     };
 }
 
@@ -190,8 +237,15 @@ export function pick(s: Simulation, origin: Vec3, direction: Vec3): number {
         const along = px * dx + py * dy + pz * dz;
         if (along < 0 || along > nearest) continue;
         // generous, since they are small and on the move
-        const reach = s.traits.radius[i] * s.growth[i] * 2;
-        if (px * px + py * py + pz * pz - along * along < reach * reach) { nearest = along; found = s.uid[i]; }
+        let reach = s.traits.radius[i] * s.growth[i] * 2, ax = px, ay = py, az = pz, depth = along;
+        if (s.traits.rooted[i]) {
+            // plants are clicked on the crown
+            const lift = 1 + s.traits.tall[i] * s.growth[i] * 0.7 / s.terrain.radius;
+            ax = s.x[i] * lift - ox; ay = s.y[i] * lift - oy; az = s.z[i] * lift - oz;
+            depth = ax * dx + ay * dy + az * dz;
+            reach *= 0.6;
+        }
+        if (depth < nearest && ax * ax + ay * ay + az * az - depth * depth < reach * reach) { nearest = depth; found = s.uid[i]; }
     }
     return found;
 }

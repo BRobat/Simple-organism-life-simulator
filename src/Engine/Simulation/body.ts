@@ -1,4 +1,5 @@
 import { G, GENE_COUNT } from './genes.ts';
+import { Activity } from './simulation.ts';
 import type { Simulation } from './simulation.ts';
 
 /** Floats that describe how a critter's body looks. */
@@ -21,4 +22,33 @@ export function writeBody(s: Simulation, i: number, out: Float32Array, o: number
     out[o + 9] = share(s.energy[i], 0, traits.maxEnergy[i]);
     // a number of its own, for the pattern of its skin
     out[o + 10] = s.uid[i] * 0.618034 % 1;
+}
+
+/** Floats per plant: place and radius, color and state, and what it looks like. */
+export const PLANT_STRIDE = 20;
+
+/** Bits of a plant's state float. */
+export const PlantBit = { SELECTED: 1, DORMANT: 2, WATER: 4 } as const;
+
+export function writePlant(s: Simulation, i: number, selected: number, out: Float32Array, o: number): void {
+    const { traits, genes } = s, g = i * GENE_COUNT;
+    out[o] = s.x[i]; out[o + 1] = s.y[i]; out[o + 2] = s.z[i];
+    out[o + 3] = traits.radius[i] * s.growth[i];
+    out[o + 4] = genes[g + G.red]; out[o + 5] = genes[g + G.green]; out[o + 6] = genes[g + G.blue];
+    out[o + 7] = (s.uid[i] === selected ? PlantBit.SELECTED : 0) + (s.activity[i] === Activity.DORMANT ? PlantBit.DORMANT : 0)
+        + (s.inWater[i] ? PlantBit.WATER : 0);
+    out[o + 8] = traits.tall[i] * s.growth[i];
+    // the height it is made for, whatever its age
+    out[o + 9] = share(traits.tall[i], 0.1, 0.55);
+    out[o + 10] = traits.armor[i] / 0.85;
+    out[o + 11] = share(traits.photoGain[i], 0.02, 0.45);
+    out[o + 12] = share(traits.meatGain[i], 0.1, 0.6);
+    out[o + 13] = share(traits.damage[i], 6, 18);
+    out[o + 14] = traits.fruit[i] > 0 ? s.ripe[i] / traits.fruit[i] : 0;
+    out[o + 15] = traits.poison[i];
+    out[o + 16] = s.uid[i] * 0.618034 % 1;
+    out[o + 17] = s.growth[i];
+    // leaves left on it
+    out[o + 18] = share(s.hp[i], 0, traits.maxHp[i] * s.growth[i] ** 2);
+    out[o + 19] = traits.hardy[i];
 }

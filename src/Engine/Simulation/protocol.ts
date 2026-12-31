@@ -15,11 +15,13 @@ export type ToWorker =
     /** While on, a relative is selected when the selected critter dies. */
     | { type: 'follow'; on: boolean }
     /** Hands a drawn buffer back for reuse. */
-    | { type: 'recycle'; buffer: ArrayBuffer };
+    | { type: 'recycle'; buffer: ArrayBuffer; plants?: boolean };
 
 export type FromWorker =
-    | { type: 'terrain'; terrain: TerrainData; capacity: number }
-    | { type: 'vegetation'; vegetation: Uint8Array; heat: Uint8Array }
+    | { type: 'terrain'; terrain: TerrainData; bodies: number; plants: number }
+    /** State of the ground per terrain cell. */
+    | { type: 'ground'; soil: Uint8Array; moisture: Uint8Array; heat: Uint8Array }
+    | { type: 'plants'; buffer: ArrayBuffer; count: number }
     /** The ground has moved. */
     | { type: 'heights'; heights: Float32Array }
     | {

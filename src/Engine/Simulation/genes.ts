@@ -1,13 +1,14 @@
 import { Random } from './random.ts';
 
 /**
- * Every gene is a number from 0 to 1. The first block builds the body, the second drives behaviour,
- * and the markers do nothing but define colour and therefore who counts as kin.
+ * Every gene is a number from 0 to 1, in plants and animals alike. The first block builds the body, the second drives behaviour,
+ * the third only shows in those who have taken root, and the markers do nothing but define colour and therefore who counts as kin.
  */
 export const GENES = [
     'size', 'speed', 'swimming', 'climbing', 'attack', 'armor', 'vision', 'photosynthesis',
     'diet', 'lifespan', 'fertility', 'immunity',
     'aggression', 'fear', 'social', 'waterAffinity',
+    'roots', 'height', 'fruit', 'poison',
     'red', 'green', 'blue',
 ] as const;
 
@@ -19,6 +20,14 @@ export const FIRST_MARKER = G.red;
 /** Genes that compete for the same tissue. Together they can use at most BODY_BUDGET. */
 export const BUDGETED: GeneName[] = ['speed', 'swimming', 'climbing', 'attack', 'armor', 'vision', 'photosynthesis'];
 export const BODY_BUDGET = 2.4;
+
+/** With more roots than this a critter stays where it is: a plant, a mushroom, or something that waits for prey. */
+export const ROOTED = 0.5;
+/** Genes that compete in a rooted body. */
+export const PLANT_BUDGETED: GeneName[] = [
+    'speed', 'swimming', 'climbing', 'attack', 'armor', 'vision', 'photosynthesis', 'height', 'fruit', 'poison',
+];
+export const PLANT_BUDGET = 2.6;
 
 export const MAX_VISION = 1.5;
 /** Small bodies lose heat faster than they can eat: below 0.75, being tiny is inefficient. */
@@ -57,6 +66,20 @@ export interface Traits {
     litter: number;
     /** Share of adult size that offspring start with. */
     birthSize: number;
+
+    /** 1 for those who have taken root, 0 for those who walk or swim. */
+    rooted: number;
+    /** How far the roots or threads reach for food, or how much they help a sun feeder that rests. */
+    roots: number;
+    /** Full height of a plant, in world units. */
+    tall: number;
+    /** 0 to 1: how well a plant gets by without rain, and how well it stands cold. */
+    drought: number;
+    hardy: number;
+    /** Energy in its fruit when they are ripe. */
+    fruit: number;
+    /** 0 to 1: how badly it agrees with those who eat it. */
+    poison: number;
 }
 
 export type TraitName = keyof Traits;
@@ -70,6 +93,7 @@ export const SAFE_LAND = 0.6;
  *  - upkeep: everything that is built has to be fed.
  */
 export function express(genes: ArrayLike<number>, offset = 0): Traits {
+    if (genes[offset + G.roots] > ROOTED) return expressRooted(genes, offset);
     const g = (name: GeneName) => genes[offset + G[name]];
     let spent = 0;
     for (const name of BUDGETED) spent += g(name);
@@ -87,6 +111,7 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
     const slow = g('lifespan');
     const fertility = g('fertility');
     const immunity = g('immunity');
+    const roots = g('roots');
 
     const radius = 0.045 + 0.08 * size;
     const mass = (radius / 0.085) ** 2;
@@ -100,8 +125,8 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
         mass,
         maxHp: (25 + 75 * size) * (1 + 0.3 * shell),
         maxEnergy: 15 + 55 * mass,
-        walkSpeed: (0.011 + 0.034 * speed) * (1 - 0.6 * swimming) * (1 - 0.35 * shell) * (1 - 0.25 * size) * (1 - 0.45 * leaves) * vigor,
-        swimSpeed: (0.004 + 0.042 * swim) * (0.65 + 0.5 * speed) * (1 - 0.3 * leaves) * vigor,
+        walkSpeed: (0.011 + 0.034 * speed) * (1 - 0.6 * swimming) * (1 - 0.35 * shell) * (1 - 0.25 * size) * (1 - 0.45 * leaves) * (1 - 1.2 * roots) * vigor,
+        swimSpeed: (0.004 + 0.042 * swim) * (0.65 + 0.5 * speed) * (1 - 0.3 * leaves) * (1 - 1.2 * roots) * vigor,
         swim,
         maxSlope: 0.3 + 1.7 * grip,
         damage: (1.5 + 24 * attack) * (0.5 + 0.8 * size),
@@ -118,6 +143,55 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
         lifespan: 1800 + LONGEVITY * slow - 1000 * fertility,
         litter: 1 + Math.floor(fertility * 3.999),
         birthSize: 0.7 - 0.35 * fertility,
+        rooted: 0, roots, tall: 0, drought: 0, hardy: 0, fruit: 0, poison: 0,
+    };
+}
+
+/**
+ * The same genes in a body that has taken root. Fins let it live in water, armor becomes thick skin and thorns that
+ * also hold water, a good grip holds on to cold mountains, and attack makes a trap. Speed and eyes are only a burden.
+ */
+function expressRooted(genes: ArrayLike<number>, offset: number): Traits {
+    const g = (name: GeneName) => genes[offset + G[name]];
+    let spent = 0;
+    for (const name of PLANT_BUDGETED) spent += g(name);
+    const share = Math.min(1, PLANT_BUDGET / spent);
+
+    const size = g('size'), diet = g('diet'), slow = g('lifespan'), fertility = g('fertility');
+    const wood = g('height') * share, leaves = g('photosynthesis') * share, shell = g('armor') * share;
+    const attack = g('attack') * share, grip = g('climbing') * share, swim = g('swimming') * share;
+    const fruit = g('fruit') * share, poison = g('poison') * share, idle = (g('speed') + g('vision')) * share;
+
+    // the crown: how wide it is, and with that how much light it catches
+    const radius = (0.05 + 0.075 * size) * (1 + 0.9 * wood);
+    const area = (radius / 0.085) ** 2;
+    const tall = 0.05 + 0.05 * size + 0.95 * wood ** 1.6 * (0.55 + 0.45 * size);
+    const mass = area * (0.6 + 0.4 * leaves) + 1.8 * tall * wood;
+    const pace = 1.35 - 0.7 * slow;
+
+    return {
+        radius, mass, pace, swim, tall, poison,
+        maxHp: (12 + 26 * mass) * (1 + 0.3 * shell),
+        maxEnergy: 12 + 30 * mass,
+        walkSpeed: 0, swimSpeed: 0, maxSlope: 0,
+        damage: attack > 0.25 ? 2 + 26 * attack : 0,
+        armor: 0.85 * shell,
+        vision: 0,
+        photoGain: leaves * (1 - 0.35 * shell) * (1 - 0.35 * attack) * (1 - 0.6 * diet),
+        plantGain: 0,
+        meatGain: diet ** 1.7 * (1 - 0.9 * leaves),
+        upkeep: pace * (area * (0.12 + 0.18 * leaves + 0.2 * shell + 0.25 * grip + 0.3 * swim + 0.45 * attack + 0.3 * poison + 0.35 * idle
+            + 0.1 * g('immunity')) + 0.5 * tall * wood),
+        appetite: area ** 0.75 * pace,
+        resistance: g('immunity'),
+        lifespan: (2600 + 1.6 * LONGEVITY * slow - 1000 * fertility) * (1 + 2.2 * wood),
+        litter: 1 + Math.floor(fertility * 4.999),
+        birthSize: 0.3 - 0.15 * fertility,
+        rooted: 1,
+        roots: (g('roots') - ROOTED) / (1 - ROOTED),
+        drought: shell,
+        hardy: Math.min(1, grip * 1.3),
+        fruit: fruit > 0.15 ? 26 * fruit * (0.4 + 0.6 * area) : 0,
     };
 }
 
@@ -125,14 +199,17 @@ export function randomGenes(random: Random, out: Float32Array, offset: number): 
     for (let g = 0; g < GENE_COUNT; g++) out[offset + g] = random.next();
     // food chains need far more eaters of plants than eaters of meat
     out[offset + G.diet] **= 2;
+    // everyone starts out on their feet
+    out[offset + G.roots] *= 0.35;
 }
 
 /** What can be released by hand: everyone different, a new family with a way of life, or relatives of a living critter. */
-export const RELEASES = ['mixed', 'sunFeeders', 'plantEaters', 'meatEaters', 'copies'] as const;
+export const RELEASES = ['mixed', 'plants', 'mushrooms', 'sunFeeders', 'plantEaters', 'meatEaters', 'copies'] as const;
 export type Release = typeof RELEASES[number];
 
 /** Random genes of someone who lives off the given food, on land or in water. */
 export function founderGenes(random: Random, out: Float32Array, offset: number, food: Release, water: boolean): void {
+    if (food === 'plants' || food === 'mushrooms') return plantGenes(random, out, offset, water, food === 'mushrooms');
     const set = (name: GeneName, from: number, to: number) => { out[offset + G[name]] = from + (to - from) * random.next(); };
     // the budget can shrink fins below what is safe, so try again until the body fits the place
     for (let attempt = 0; attempt < 50; attempt++) {
@@ -150,8 +227,28 @@ export function founderGenes(random: Random, out: Float32Array, offset: number, 
     }
 }
 
+/** Random genes of someone with roots, who lives off light or off the dead. The rest of the body can be anything. */
+export function plantGenes(random: Random, out: Float32Array, offset: number, water: boolean, mushroom = false): void {
+    const set = (name: GeneName, from: number, to: number) => { out[offset + G[name]] = from + (to - from) * random.next(); };
+    for (let g = 0; g < GENE_COUNT; g++) out[offset + g] = random.next();
+    set('roots', 0.7, 1);
+    // what nobody with roots needs, and what is rare
+    for (const name of ['speed', 'vision', 'aggression'] as const) set(name, 0, 0.12);
+    for (const name of ['armor', 'attack', 'climbing', 'poison', 'fruit'] as const) out[offset + G[name]] **= 2;
+    out[offset + G.height] **= 1.5;
+    if (water) { set('swimming', 0.6, 0.9); set('climbing', 0, 0.1); } else set('swimming', 0, 0.12);
+    set('waterAffinity', water ? 0.8 : 0, water ? 1 : 0.2);
+    if (mushroom) {
+        set('photosynthesis', 0, 0.05); set('diet', 0.85, 1); set('height', 0, 0.35); set('attack', 0, 0.1); set('armor', 0, 0.1);
+    } else {
+        set('photosynthesis', 0.65, 1); set('diet', 0, 0.2); set('attack', 0, 0.15);
+        // leaves are green, more or less
+        set('red', 0.1, 0.5); set('green', 0.5, 0.95); set('blue', 0.05, 0.45);
+    }
+}
+
 /** Copies a parent's genes, mixing in the other parent's when there is one, with mutation. */
-export function inherit(random: Random, genes: Float32Array, a: number, b: number, child: number): void {
+export function inherit(random: Random, genes: Float32Array, a: number, b: number, child: number, out = genes): void {
     for (let g = 0; g < GENE_COUNT; g++) {
         const parent = b >= 0 && random.next() < 0.5 ? b : a;
         let value = genes[parent + g];
@@ -159,6 +256,29 @@ export function inherit(random: Random, genes: Float32Array, a: number, b: numbe
         if (g >= FIRST_MARKER) value += random.normal() * 0.008;
         else if (random.next() < 0.02) value += random.normal() * 0.18;
         else value += random.normal() * 0.02;
-        genes[child + g] = value < 0 ? -value : value > 1 ? 2 - value : value;
+        out[child + g] = value < 0 ? -value : value > 1 ? 2 - value : value;
+    }
+    const was = genes[a + G.roots] > ROOTED, is = out[child + G.roots] > ROOTED;
+    if (was !== is) transform(random, out, child, is);
+}
+
+/** Few children of plants that lose their roots manage to stand up. */
+const STANDS_UP = 0.1;
+
+/**
+ * Taking root, or getting up again, is a new way of life. Legs and eyes wither in someone who never moves,
+ * and what only plants use has been drifting in animals and starts small.
+ */
+function transform(random: Random, genes: Float32Array, o: number, rooted: boolean): void {
+    const between = (from: number, to: number) => from + (to - from) * random.next();
+    if (rooted) {
+        genes[o + G.roots] = between(0.6, 0.8);
+        for (const name of ['speed', 'vision', 'aggression'] as const) genes[o + G[name]] *= 0.15;
+        for (const name of ['height', 'fruit', 'poison', 'attack'] as const) genes[o + G[name]] **= 2;
+    } else if (random.next() < STANDS_UP) {
+        genes[o + G.roots] = between(0.1, 0.35);
+        for (const name of ['speed', 'vision'] as const) genes[o + G[name]] = between(0.3, 0.7);
+    } else {
+        genes[o + G.roots] = between(ROOTED + 0.01, ROOTED + 0.1);
     }
 }

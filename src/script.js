@@ -25,7 +25,7 @@ const BRUSH_HINT = touch ? 'drag (two fingers move the view)' : 'hold and drag (
 const CLICK = touch ? 'Tap' : 'Click'
 const TOOLS = [
     { tool: 'look', label: 'Look' },
-    { tool: 'spawn', label: 'Spawn', hint: `${CLICK} land or sea to release critters` },
+    { tool: 'spawn', label: 'Spawn', hint: `${CLICK} land or sea to release animals or plants` },
     { tool: 'volcano', label: 'Volcano', danger: true, hint: `${CLICK} where it should erupt`, divide: true },
     { tool: 'meteorite', label: 'Meteorite', danger: true, hint: `${CLICK} where it should hit` },
     { tool: 'raise', label: 'Raise', hint: `Raise the ground: ${BRUSH_HINT}`, divide: true },
@@ -55,7 +55,7 @@ for (const { tool, label, danger, divide } of TOOLS) {
     toolButtons.set(tool, button)
 }
 // Everyone released with one click is one family, except for the mixed ones
-const RELEASES = { mixed: 'Mixed', sunFeeders: 'Sun feeders', plantEaters: 'Plant eaters', meatEaters: 'Meat eaters', copies: 'Copies' }
+const RELEASES = { mixed: 'Mixed', plants: 'Plants', mushrooms: 'Mushrooms', sunFeeders: 'Sun feeders', plantEaters: 'Plant eaters', meatEaters: 'Meat eaters', copies: 'Copies' }
 const releaseButtons = new Map()
 const useRelease = (kind) => {
     engine.tools.release = kind
@@ -109,8 +109,10 @@ byId('shadowsInput').addEventListener('change', (event) => { engine.world.light.
 // --- Restart settings ---
 
 const SETTINGS = [
-    { key: 'organisms', label: 'number of organisms', min: 0, max: 20000, step: 100 },
-    { key: 'maxPopulation', label: 'population limit', min: 1000, max: 20000, step: 1000 },
+    { key: 'organisms', label: 'animals', min: 0, max: 20000, step: 100 },
+    { key: 'plants', label: 'plants', min: 0, max: 40000, step: 500 },
+    { key: 'maxPopulation', label: 'animal limit', min: 1000, max: 20000, step: 1000 },
+    { key: 'maxPlants', label: 'plant limit', min: 1000, max: 40000, step: 1000 },
     { key: 'radius', label: 'size of planet', min: 4, max: 30, step: 1 },
     { key: 'water', label: 'water', min: 0, max: 100, step: 5, scale: 100, unit: '%' },
     { key: 'mountains', label: 'mountains', min: 0, max: 2, step: 0.1 },
@@ -158,6 +160,7 @@ byId('restartAction').addEventListener('click', () => {
     const settings = Object.fromEntries(Object.entries(inputs).map(([key, read]) => [key, read()]))
     settings.seed = Math.floor(Number(seedInput.value)) || 0
     settings.maxPopulation = Math.max(settings.maxPopulation, settings.organisms)
+    settings.maxPlants = Math.max(settings.maxPlants, settings.plants)
     engine.resetSimulation(settings)
     // an empty planet is waiting for life
     useTool(settings.organisms === 0 ? 'spawn' : 'look')
@@ -166,7 +169,10 @@ byId('restartAction').addEventListener('click', () => {
 
 // --- Live info ---
 
-const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting']
+const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting', 'growing', 'dormant']
+const PLANTS = { herb: 'herb or bush', tree: 'tree', cactus: 'cactus', seaweed: 'seaweed', mushroom: 'mushroom', trap: 'meat-eating plant' }
+/** These do nothing until somebody takes root. */
+const PLANT_GENES = ['height', 'fruit', 'poison']
 const HIDDEN_GENES = ['red', 'green', 'blue']
 const readable = (name) => name.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)
 
@@ -208,30 +214,44 @@ const worldRows = () => {
         row('FPS', Math.round(engine.time.currentFPS)),
         row('Ticks per second', Math.round(rate)),
         row('Seed', settings.seed),
-        title('Life'),
+        title('Plants'),
+        row('trees', stats.trees),
+        row('herbs and bushes', stats.plants - stats.trees - stats.cacti - stats.seaweeds - stats.mushrooms - stats.traps),
+        row('cacti', stats.cacti),
+        row('seaweed', stats.seaweeds),
+        row('mushrooms', stats.mushrooms),
+        row('meat-eating plants', stats.traps),
+        row('sprouted', stats.plantBirths),
+        row('eaten up', stats.plantsEaten),
+        row('evolved from animals', stats.tookRoot),
+        title('Animals'),
         row('sun feeders', stats.sunFeeders),
         row('plant eaters', stats.grazers),
         row('meat eaters', stats.meatEaters),
         row('in water', stats.swimming),
         row('sick', stats.sick),
+        row('born', stats.births),
+        row('evolved from plants', stats.pulledUp),
+        title('Disasters'),
         row('eruptions', stats.eruptions),
         row('meteorites', stats.impacts),
-        row('born', stats.births),
         ...(deaths.length ? [title('Deaths')] : []),
         ...deaths.map(([cause, count]) => row(readable(cause), count)),
     ]
 }
 
 const critterRows = (critter) => {
-    const { genes, traits } = critter
+    const { genes, traits, plant, growth } = critter
     return [
+        ...(plant ? [row('kind', PLANTS[plant])] : []),
         row('is', ACTIVITIES[critter.activity] + (critter.sick ? ', sick' : '')),
-        row('health', `${Math.round(critter.hp)} / ${Math.round(traits.maxHp * critter.growth)}`),
+        row('health', `${Math.round(critter.hp)} / ${Math.round(traits.maxHp * (plant ? growth * growth : growth))}`),
         row('energy', `${Math.round(critter.energy)} / ${Math.round(traits.maxEnergy)}`),
         row('age', `${Math.round(critter.age / traits.lifespan * 100)}%`),
         row('generation', critter.generation),
+        ...(plant && traits.fruit > 0 ? [row('fruit', bar(critter.ripe / traits.fruit))] : []),
         title('Genes'),
-        ...Object.entries(genes).filter(([gene]) => !HIDDEN_GENES.includes(gene)).map(([gene, value]) => row(readable(gene), bar(value))),
+        ...Object.entries(genes).filter(([gene]) => !HIDDEN_GENES.includes(gene) && (plant || !PLANT_GENES.includes(gene))).map(([gene, value]) => row(readable(gene), bar(value))),
     ]
 }
 
@@ -277,10 +297,13 @@ byId('closeCritterAction').addEventListener('click', () => {
     show('critterBox', false)
 })
 
+const count = (number) => number.toLocaleString('en-US')
+
 setInterval(() => {
     const { stats, selected } = engine.world
     byId('population').textContent = !stats ? 'Growing a planet...'
-        : stats.population === 0 ? (Object.values(stats.deaths).some(Boolean) ? 'Everyone died' : 'No critters yet') : `${stats.population.toLocaleString('en-US')} critters`
+        : stats.population + stats.plants > 0 ? `${count(stats.population)} animals, ${count(stats.plants)} plants`
+        : Object.values(stats.deaths).some(Boolean) || stats.plantDeaths ? 'Everyone died' : 'No critters yet'
     byId('worldInfo').replaceChildren(...worldRows())
 
     updateFollow()

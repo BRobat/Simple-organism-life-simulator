@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PerspectiveCamera, Ray, Sphere, Vector3 } from 'three';
-import { BUDGETED, G, GENE_COUNT, SAFE_LAND, SAFE_SWIM, express } from '../src/Engine/Simulation/genes.ts';
+import { BUDGETED, G, GENE_COUNT, PLANT_BUDGETED, ROOTED, SAFE_LAND, SAFE_SWIM, express, inherit } from '../src/Engine/Simulation/genes.ts';
 import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
+import { Random } from '../src/Engine/Simulation/random.ts';
+import { PLANT_STRIDE } from '../src/Engine/Simulation/body.ts';
 import type { SimulationSettings } from '../src/Engine/Simulation/simulation.ts';
-import { STRIDE, SnapshotWriter, describe, pick, successor, trace } from '../src/Engine/Simulation/snapshot.ts';
+import { STRIDE, SnapshotWriter, describe, pick, plantKind, successor, trace } from '../src/Engine/Simulation/snapshot.ts';
 import { beyondHorizon } from '../src/Engine/World/horizon.ts';
 import Rig from '../src/Engine/rig.ts';
 import { groundNormal } from '../src/Engine/World/ground-normal.ts';
@@ -13,7 +15,7 @@ import { groundInView } from '../src/Engine/World/ground-in-view.ts';
 import { Terrain, faceDirection } from '../src/Engine/Simulation/terrain.ts';
 
 const settings = (overrides: Partial<SimulationSettings> = {}): SimulationSettings => ({
-    ...DEFAULT_SETTINGS, seed: 3, organisms: 800, maxPopulation: 3000, radius: 7, ...overrides,
+    ...DEFAULT_SETTINGS, seed: 3, organisms: 800, maxPopulation: 3000, plants: 1500, maxPlants: 4000, radius: 7, ...overrides,
 });
 
 const run = (simulation: Simulation, ticks: number) => {
@@ -23,6 +25,7 @@ const run = (simulation: Simulation, ticks: number) => {
 
 const genome = (overrides: Record<string, number> = {}) => {
     const genes = new Float32Array(GENE_COUNT).fill(0.5);
+    genes[G.roots] = 0.1;
     for (const name in overrides) genes[G[name as keyof typeof G]] = overrides[name];
     return genes;
 };
@@ -54,15 +57,22 @@ test('height lookup matches the grid vertices, and faces meet without cracks', (
 
 test('no gene is free: raising any body gene makes something better and something worse', () => {
     const good: TraitName[] = ['maxHp', 'maxEnergy', 'walkSpeed', 'swimSpeed', 'maxSlope', 'damage', 'armor', 'vision',
-        'photoGain', 'plantGain', 'meatGain', 'lifespan', 'litter', 'birthSize', 'appetite', 'resistance'];
+        'photoGain', 'plantGain', 'meatGain', 'lifespan', 'litter', 'birthSize', 'appetite', 'resistance',
+        'tall', 'drought', 'hardy', 'fruit', 'poison'];
     const bad: TraitName[] = ['upkeep'];
-    for (const name of [...BUDGETED, 'size', 'diet', 'lifespan', 'fertility', 'immunity'] as const) {
+    const others = ['size', 'diet', 'lifespan', 'fertility', 'immunity'] as const;
+    const cases = [
+        ...[...BUDGETED, ...others].map((name) => ({ name, roots: 0.1 })),
+        // legs and eyes are the exception: no use at all to a plant
+        ...[...PLANT_BUDGETED, ...others].filter((name) => name !== 'speed' && name !== 'vision').map((name) => ({ name, roots: 0.8 })),
+    ];
+    for (const { name, roots } of cases) {
         for (const [from, to] of [[0.1, 0.4], [0.4, 0.7], [0.7, 1]]) {
-            const before = express(genome({ [name]: from })), after = express(genome({ [name]: to }));
+            const before = express(genome({ roots, [name]: from })), after = express(genome({ roots, [name]: to }));
             const change = (trait: keyof Traits) => after[trait] - before[trait];
             const better = good.some((t) => change(t) > 1e-6) || bad.some((t) => change(t) < -1e-6);
             const worse = good.some((t) => change(t) < -1e-6) || bad.some((t) => change(t) > 1e-6);
-            assert.ok(better && worse, `${name} ${from} -> ${to}: better ${better}, worse ${worse}`);
+            assert.ok(better && worse, `${roots > ROOTED ? 'plant' : 'animal'} ${name} ${from} -> ${to}: better ${better}, worse ${worse}`);
         }
     }
 });
@@ -79,8 +89,8 @@ test('on a water world only swimmers are left, on a dry world only walkers', () 
     const wet = run(new Simulation(settings({ water: 1 })), 800);
     const dry = run(new Simulation(settings({ water: 0 })), 800);
     assert.ok(wet.population > 0 && dry.population > 0);
-    for (let k = 0; k < wet.population; k++) assert.ok(wet.traits.swim[wet.alive[k]] > SAFE_SWIM - 0.1);
-    for (let k = 0; k < dry.population; k++) assert.ok(dry.traits.swim[dry.alive[k]] < SAFE_LAND + 0.1);
+    for (let k = 0; k < wet.population; k++) if (!wet.traits.rooted[wet.alive[k]]) assert.ok(wet.traits.swim[wet.alive[k]] > SAFE_SWIM - 0.1);
+    for (let k = 0; k < dry.population; k++) if (!dry.traits.rooted[dry.alive[k]]) assert.ok(dry.traits.swim[dry.alive[k]] < SAFE_LAND + 0.1);
     assert.ok(wet.deaths[3] > 0, 'someone drowned');
 });
 
@@ -93,12 +103,14 @@ test('the same seed replays the same world', () => {
 });
 
 test('bookkeeping survives births, deaths and a full house', () => {
-    const s = new Simulation(settings({ organisms: 600, maxPopulation: 700 }));
+    const s = new Simulation(settings({ organisms: 600, maxPopulation: 700, maxPlants: 1600 }));
     for (let round = 0; round < 15; round++) {
         run(s, 100);
         const deaths = s.deaths.reduce((sum, d) => sum + d, 0);
-        assert.equal(s.population, 600 + s.births - deaths);
-        assert.ok(s.population <= 700);
+        assert.equal(s.animals, 600 + s.births - deaths);
+        assert.equal(s.plants, 1500 + s.plantBirths - s.plantDeaths);
+        assert.ok(s.animals <= 700 && s.plants <= 1600);
+        assert.equal(Array.from(s.alive.subarray(0, s.population)).filter((i) => s.traits.rooted[i]).length, s.plants);
         const ids = s.alive.subarray(0, s.population);
         assert.equal(new Set(ids).size, s.population);
         assert.equal(new Set(s.dead.subarray(0, s.corpses)).size, s.corpses);
@@ -110,33 +122,36 @@ test('bookkeeping survives births, deaths and a full house', () => {
             const ground = s.terrain.radius + Math.max(0, s.terrain.heightAt(s.x[i], s.y[i], s.z[i]));
             assert.ok(Math.abs(r - ground) < 1e-3, 'stands on the surface');
         }
-        assert.ok(s.vegetation.every((v) => v >= 0 && v < 1.5));
+        assert.ok(s.soil.every((v) => v >= 0 && v <= 2) && s.litter.every((v) => v >= 0 && v <= 2));
     }
     assert.ok(s.births > 0 && s.deaths[2] > 0, 'births and kills happened');
 });
 
 for (const seed of [1, 2, 5]) {
     test(`an ecosystem lasts and keeps its variety (seed ${seed})`, () => {
-        const s = run(new Simulation(settings({ seed, radius: 12, organisms: 3000, maxPopulation: 12000 })), 5000);
+        const s = run(new Simulation(settings({ seed, radius: 10, organisms: 1200, maxPopulation: 6000, plants: 3500, maxPlants: 8000 })), 5000);
         const { stats } = new SnapshotWriter(s).write(new Float32Array(s.capacity * 2 * STRIDE), 0);
-        assert.ok(stats.population > 800, `population ${stats.population}`);
+        assert.ok(stats.population > 500, `population ${stats.population}`);
+        assert.ok(stats.plants > 1500, `plants ${stats.plants}`);
+        for (const kind of ['trees', 'cacti', 'seaweeds', 'mushrooms'] as const) assert.ok(stats[kind] > 30, `${kind}: ${stats[kind]}`);
         for (const group of ['sunFeeders', 'grazers', 'meatEaters', 'swimming'] as const) {
             assert.ok(stats[group] > 20, `${group}: ${stats[group]}`);
         }
         for (const name of ['size', 'swimming', 'climbing', 'diet'] as const) {
             let sum = 0, squares = 0;
             for (let k = 0; k < s.population; k++) {
+                if (s.traits.rooted[s.alive[k]]) continue;
                 const value = s.genes[s.alive[k] * GENE_COUNT + G[name]];
                 sum += value; squares += value * value;
             }
-            const deviation = Math.sqrt(squares / s.population - (sum / s.population) ** 2);
+            const deviation = Math.sqrt(squares / s.animals - (sum / s.animals) ** 2);
             assert.ok(deviation > 0.1, `${name} converged: ${deviation}`);
         }
     });
 }
 
 test('clicking finds the critter under the ray, but not through the planet', () => {
-    const s = new Simulation(settings({ organisms: 1 }));
+    const s = new Simulation(settings({ organisms: 1, plants: 0 }));
     const i = s.alive[0], r = Math.hypot(s.x[i], s.y[i], s.z[i]);
     const up = [s.x[i] / r, s.y[i] / r, s.z[i] / r];
     const at = (d: number) => up.map((c) => c * d) as [number, number, number];
@@ -186,7 +201,7 @@ test('land is mostly plains, with real mountains too', () => {
 
 test('disease spreads in a crowd, kills, and immunity helps', () => {
     const outcome = (immunity: number) => {
-        const s = new Simulation(settings({ radius: 6, organisms: 1500, maxPopulation: 1500, volcanoes: 0, disease: 0 }));
+        const s = new Simulation(settings({ radius: 6, organisms: 1500, maxPopulation: 1500, plants: 0, volcanoes: 0, disease: 0 }));
         // one big family, some of it sick
         for (let k = 0; k < s.population; k++) {
             const i = s.alive[k];
@@ -234,7 +249,7 @@ test('a volcano raises the ground, burns it, darkens the sky and leaves it ferti
     const cell = s.terrain.cell;
     run(s, 2800);
     assert.ok(s.disasters.heat[cell] < 0.1, 'cooled');
-    assert.ok(s.terrain.capacity[cell] > 0.4, 'fertile');
+    assert.ok(s.soil[s.patchOf[cell]] > 1, 'fertile');
 });
 
 /** Direction of a spot on low land. */
@@ -269,7 +284,8 @@ test('a meteorite digs a crater with a rim and kills everyone in it', () => {
     for (let k = 0; k < s.population; k++) {
         const i = s.alive[k], r = Math.hypot(s.x[i], s.y[i], s.z[i]);
         const cos = (s.x[i] * at[0] + s.y[i] * at[1] + s.z[i] * at[2]) / r;
-        if (Math.acos(Math.min(1, cos)) * s.terrain.radius < size * 0.8) inside++;
+        // a seed may already have blown in
+        if (s.age[i] > 0 && Math.acos(Math.min(1, cos)) * s.terrain.radius < size * 0.8) inside++;
     }
     assert.ok(deepest < -0.4 && rim > 0.1, JSON.stringify({ deepest, rim }));
     assert.equal(inside, 0);
@@ -317,7 +333,7 @@ test('brushes raise, lower, level and smooth the ground without cracks between c
 });
 
 test('an empty planet stays empty until critters are released, who suit the place and their food', () => {
-    const s = run(new Simulation(settings({ organisms: 0, volcanoes: 0, disease: 0 })), 200);
+    const s = run(new Simulation(settings({ organisms: 0, plants: 0, volcanoes: 0, disease: 0 })), 200);
     assert.equal(s.population, 0);
     const d = s.terrain.vertexDirections;
     const deep = s.terrain.heights.findIndex((h) => h < -0.6);
@@ -342,11 +358,22 @@ test('an empty planet stays empty until critters are released, who suit the plac
     for (const i of from(30)) assert.ok(Math.abs(s.genes[i * GENE_COUNT + G.red] - s.genes[hunters[0] * GENE_COUNT + G.red]) < 0.1);
     assert.equal(s.release('copies', sea, 1, 5, 999999), 0);
     assert.equal(s.release('mixed', sea, 2, 99999), 3000 - 35, 'up to the population limit');
+
+    // plants have a limit of their own, and are the kind that suits the place
+    const land = s.population;
+    assert.equal(s.release('plants', lowland(s), 1, 15), 15);
+    assert.equal(s.release('plants', sea, 1, 15), 15);
+    assert.equal(s.release('mushrooms', lowland(s), 1, 15), 15);
+    from(land).forEach((i, k) => {
+        assert.equal(s.traits.rooted[i], 1);
+        const kind = plantKind(s, i);
+        assert.ok(k < 15 ? ['herb', 'tree', 'cactus'].includes(kind) : kind === (k < 30 ? 'seaweed' : 'mushroom'), `${k}: ${kind}`);
+    });
     run(s, 300);
 });
 
 test('bodies fade away instead of vanishing, and everyone who dies leaves one', () => {
-    const s = new Simulation({ ...DEFAULT_SETTINGS, seed: 4, radius: 5, organisms: 300, maxPopulation: 1000 });
+    const s = new Simulation({ ...DEFAULT_SETTINGS, seed: 4, radius: 5, organisms: 300, maxPopulation: 1000, plants: 0, maxPlants: 0 });
     const writer = new SnapshotWriter(s), out = new Float32Array(s.capacity * 2 * STRIDE);
     let living = new Set<number>(), shown = new Map<number, number>();
     let faded = 0, eaten = 0;
@@ -367,7 +394,7 @@ test('bodies fade away instead of vanishing, and everyone who dies leaves one', 
 });
 
 test('when a followed critter dies, one of the same species takes its place', () => {
-    const s = new Simulation(settings({ organisms: 0, radius: 6 })), at = lowland(s);
+    const s = new Simulation(settings({ organisms: 0, plants: 0, radius: 6 })), at = lowland(s);
     s.release('plantEaters', at, 1, 12);
     s.release('sunFeeders', at, 1, 12);
     const family = Array.from(s.alive.subarray(0, 12)), first = s.uid[family[0]];
@@ -465,4 +492,102 @@ test('the ground is shaded without seams between the faces of the cube', () => {
         }
     }
     assert.ok(pairs > side * 11);
+});
+
+test('plants stay where they are, live off light, water and soil, and spread', () => {
+    const s = new Simulation(settings({ organisms: 0, disease: 0, volcanoes: 0, maxPlants: 9000 }));
+    const places = new Map(Array.from(s.alive.subarray(0, s.population), (i) => [s.uid[i], [s.x[i], s.y[i], s.z[i]]]));
+    run(s, 3000);
+    let old = 0;
+    for (const i of s.alive.subarray(0, s.population)) {
+        const place = places.get(s.uid[i]);
+        if (!place) continue;
+        old++;
+        assert.deepEqual([s.x[i], s.y[i], s.z[i]], place);
+    }
+    assert.ok(old > 200 && s.plantBirths > 300, `${old} left, ${s.plantBirths} sprouted`);
+    assert.ok(s.plants < 7000, 'they run out of room before they reach the limit');
+    // nothing is used up for ever
+    const soil = s.soil.reduce((sum, value) => sum + value, 0) / s.soil.length;
+    assert.ok(soil > 0.2 && soil < 1, `soil ${soil}`);
+});
+
+test('grazing strips a grown plant but does not kill it, and it grows back', () => {
+    const s = new Simulation(settings({ organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s);
+    s.release('plants', at, 0.5, 1);
+    const plant = s.alive[0], t = s.traits;
+    // a harmless bush in a good spot
+    t.lifespan[plant] = 1e6; t.poison[plant] = t.armor[plant] = 0; t.tall[plant] = 0.05; t.litter[plant] = 0; t.fruit[plant] = 0;
+    s.release('plantEaters', at, 0.6, 12);
+    for (const i of s.alive.subarray(1, s.population)) { s.energy[i] = t.maxEnergy[i] * 0.2; t.vision[i] = 1; }
+    const uid = s.uid[plant];
+    let least = Infinity;
+    for (let tick = 0; tick < 500; tick++) { s.step(); least = Math.min(least, s.hp[plant] / t.maxHp[plant]); }
+    assert.equal(s.uid[plant], uid, 'still there');
+    assert.ok(least < 0.5, `stripped down to ${least}`);
+    assert.ok(least > 0.1, `a stump is left: ${least}`);
+    for (const i of s.alive.slice(0, s.population)) if (i !== plant) s.hp[i] = 0;
+    s.energy[plant] = t.maxEnergy[plant];
+    run(s, 1200);
+    assert.ok(s.hp[plant] / t.maxHp[plant] > least + 0.2, 'grew back');
+});
+
+test('critters evolve into plants, and plants seldom back into animals', () => {
+    const random = new Random(1), genes = new Float32Array(GENE_COUNT * 2);
+    const crossings = (roots: number) => {
+        let crossed = 0;
+        for (let k = 0; k < 20000; k++) {
+            genes.set(genome({ roots }));
+            inherit(random, genes, 0, -1, GENE_COUNT);
+            const child = express(genes, GENE_COUNT);
+            if (child.rooted === (roots > ROOTED ? 1 : 0)) continue;
+            crossed++;
+            assert.ok(child.rooted ? child.walkSpeed === 0 : child.walkSpeed > 0.005, 'fit for its new life');
+        }
+        return crossed;
+    };
+    const up = crossings(ROOTED - 0.03), down = crossings(ROOTED + 0.03);
+    assert.ok(up > 500 && down > 20 && down < up / 4, `${up} took root, ${down} stood up`);
+    // half a root already pays off for those who rest in the sun, or nobody would ever get there
+    assert.ok(express(genome({ roots: 0.4 })).roots > express(genome({ roots: 0 })).roots);
+});
+
+test('animals carry the seeds of the fruit they eat', () => {
+    const s = new Simulation(settings({ organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s), t = s.traits;
+    s.release('plants', at, 0.8, 12);
+    const parents = Array.from(s.alive.subarray(0, s.population));
+    s.release('plantEaters', at, 0.8, 20);
+    // or one of their own children may take root
+    for (const i of s.alive.subarray(12, s.population)) s.genes[i * GENE_COUNT + G.roots] = 0;
+    for (let tick = 0; tick < 1500; tick++) {
+        for (const i of parents) { t.litter[i] = 0; t.lifespan[i] = 1e6; s.hp[i] = t.maxHp[i]; s.ripe[i] = 20; }
+        s.step();
+    }
+    const sprouts = Array.from(s.alive.subarray(0, s.population)).filter((i) => t.rooted[i] && !parents.includes(i));
+    assert.ok(s.plantBirths > 0, 'nothing sprouted');
+    for (const i of sprouts) assert.ok(parents.some((p) => Math.abs(s.genes[i * GENE_COUNT + G.red] - s.genes[p * GENE_COUNT + G.red]) < 0.05), 'whose child is it?');
+    for (const i of sprouts) assert.ok(s.generation[i] > 0);
+});
+
+test('mushrooms live off the dead and starve without them', () => {
+    const left = (litter: number) => {
+        const s = new Simulation(settings({ organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s);
+        s.release('mushrooms', at, 1.5, 40);
+        for (const i of s.alive.subarray(0, 40)) s.traits.lifespan[i] = 1e6;
+        for (let tick = 0; tick < 2500; tick++) { s.litter.fill(litter); s.step(); }
+        return s.population;
+    };
+    const fed = left(0.5), starved = left(0);
+    assert.ok(fed >= 28 && starved < fed / 4, `${fed} with litter, ${starved} without`);
+});
+
+test('plants go to the page in a snapshot of their own', () => {
+    const s = run(new Simulation(settings()), 50), writer = new SnapshotWriter(s);
+    const out = new Float32Array(s.capacity * PLANT_STRIDE), uid = s.uid[Array.from(s.alive).find((i) => s.traits.rooted[i])!];
+    assert.equal(writer.writePlants(out, uid), s.plants);
+    assert.ok(out.subarray(0, s.plants * PLANT_STRIDE).every(Number.isFinite));
+    const { count, stats } = writer.write(new Float32Array(s.capacity * 2 * STRIDE), 0);
+    assert.equal(count, s.animals + s.corpses);
+    assert.equal(stats.population + stats.plants, s.population);
+    assert.ok(describe(s, uid)?.plant);
 });

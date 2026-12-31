@@ -29,15 +29,17 @@ The page only draws the snapshots it receives.
 
 | File | What is in it |
 | --- | --- |
-| `terrain.ts` | procedural heightmap on a cube-sphere, sea level, how fertile each cell is, terrain brushes |
+| `terrain.ts` | procedural heightmap on a cube-sphere, sea level, rain and cold in each cell, terrain brushes |
 | `genes.ts` | the genes, their trade-offs (`express`) and inheritance |
-| `simulation.ts` | behaviour, interactions, energy, births and deaths. The balance constants are at the top |
+| `simulation.ts` | behaviour, interactions, plants, soil, energy, births and deaths. The balance constants are at the top |
 | `disasters.ts` | volcanoes and meteorites: they change the heightmap, burn and spread ash |
 | `grid.ts` | neighbour search |
 | `snapshot.ts` | packs the state for the GPU, picking, info about one critter |
 | `worker.ts`, `protocol.ts` | the loop, and the messages between worker and page |
 
-Critters are two instanced draw calls (`World/critters.ts`): a detailed model near the camera and a simple one far away.
+Animals (`World/critters.ts`) and plants (`World/plants.ts`) are two instanced draw calls each (`World/crowd.ts`): a detailed
+model near the camera and a simple one far away. Plants work the same way as what follows, with `World/plant-geometry.ts` and
+`shaders/plant`; since they stand still, their snapshots only come four times per second.
 Both contain every body part a critter can have (`World/critter-geometry.ts`), and `shaders/critter/vertex.glsl` shapes and
 poses them from the traits (`Simulation/body.ts`). They walk continuously; the hopping is only an animation there.
 
@@ -47,11 +49,26 @@ The camera (`rig.ts`, `camera.ts`) hangs on an arm fixed to a point on the groun
 and turning, tilting and zooming go around it. When it follows a critter, the critter is that point. If the critter dies,
 the worker selects a relative (`successor` in `snapshot.ts`), and the camera glides over.
 
+### Plants and soil
+
+There is no grass: plants are critters. One whose `roots` gene is above `ROOTED` stays where it is, and `expressRooted` in
+`genes.ts` turns the same genes into another kind of body. Whether it is a tree, a cactus, seaweed, a mushroom or a trap is
+only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
+
+- Plants need light, rain (`terrain.moisture`) and nutrients (`soil`). Taller neighbours take the light, and seeds need a gap to sprout in.
+- Everything dead, and droppings, become `litter`, which rots into `soil`. Mushrooms live off litter and speed that up.
+- Grazers strip grown plants down to a stump that grows back. Sprouts are eaten whole. Height, thorns and poison protect; climbers and big animals reach further, `immunity` helps against poison.
+- Animals that eat fruit drop the seeds somewhere else.
+- Some roots already help sun feeders that rest, which is how animals become plants. Few plants find the way back.
+- Plants live in strides of 16 ticks, which makes them about ten times cheaper than animals.
+
 ### Trade-offs
 
 - `speed`, `swimming`, `climbing`, `attack`, `armor`, `vision` and `photosynthesis` share one body budget.
 - Some work directly against each other: fins ruin climbing and walking, armor is slow, sinks and shades leaves, leaves slow you down and spoil digestion.
 - `diet` goes from plants to meat, and being in between is worse than the average of both.
+- `roots` slow you down, and above one half you never move again.
+- For plants, `height` wins light and safety but has to be built and fed, `armor` keeps water in and mouths out but shades the leaves, `climbing` holds on in the cold, `fruit` and `poison` cost energy.
 - `size` wins fights and light, but needs more food. Tiny bodies lose heat, so they get less out of what they eat.
 - `lifespan` slows everything down: eating, moving, growing, the next brood. `fertility` gives more but smaller offspring and a shorter life.
 - `immunity` protects from disease but has to be fed all the time.
@@ -59,4 +76,4 @@ the worker selects a relative (`successor` in `snapshot.ts`), and the camera gli
 - Everything built costs upkeep.
 
 The balance only shows over a long run. `npm run evolve` simulates a full hour (108,000 ticks) and prints who lives off
-what and where the genes go. `npm run evolve -- <seed> <ticks> <radius>` changes the run.
+what and where the genes go. `npm run evolve -- <seed> <ticks> <radius> <share of plants>` changes the run; 0 plants shows how the first ones evolve.

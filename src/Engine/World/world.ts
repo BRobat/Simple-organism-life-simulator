@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import Engine from '../engine.ts'
 import Planet from './planet.ts'
 import Critters from './critters.ts'
+import Plants from './plants.ts'
 import DisasterEffects from './disasters.ts'
 import LightSource from './light.ts'
 import Sun from './sun.ts'
@@ -24,6 +25,7 @@ export default class World {
     sun: Sun
     planet?: Planet
     critters?: Critters
+    plants?: Plants
     effects?: DisasterEffects
     disasters: DisasterState[] = []
 
@@ -74,10 +76,14 @@ export default class World {
     private receive(message: FromWorker): void {
         if (message.type === 'terrain') {
             this.planet = new Planet(this.scene, message.terrain)
-            this.critters = new Critters(this.scene, message.capacity, this.settings.gravity, message.terrain.radius)
+            this.critters = new Critters(this.scene, message.bodies, this.settings.gravity, message.terrain.radius)
+            this.plants = new Plants(this.scene, message.plants, message.terrain.radius)
             this.effects = new DisasterEffects(this.scene, this.planet.map)
-        } else if (message.type === 'vegetation') {
-            this.planet?.setCover(message.vegetation, message.heat)
+        } else if (message.type === 'ground') {
+            this.planet?.setGround(message.soil, message.moisture, message.heat)
+        } else if (message.type === 'plants') {
+            this.plants?.setSnapshot(new Float32Array(message.buffer), message.count)
+            this.send({ type: 'recycle', buffer: message.buffer, plants: true }, [message.buffer])
         } else if (message.type === 'heights') {
             this.planet?.setHeights(message.heights)
         } else {
@@ -141,7 +147,7 @@ export default class World {
 
     /** Where the critter that is followed stands right now. */
     followed(): THREE.Vector3 | undefined {
-        return this.following ? this.critters?.selectedAt() : undefined
+        return this.following ? this.critters?.selectedAt() ?? this.plants?.selectedAt() : undefined
     }
 
     /** Called once per rendered frame, with the time since the last one in milliseconds. */
@@ -152,14 +158,16 @@ export default class World {
         this.planet?.update(this.sunDirection, this.disasters)
         this.effects?.update(performance.now() / 1000, Math.min(0.1, delta / 1000), this.disasters)
         this.critters?.update(this.sunDirection, camera.position)
+        this.plants?.update(this.sunDirection, camera.position)
     }
 
     destroy(): void {
         this.worker?.terminate()
         this.planet?.dispose()
         this.critters?.dispose()
+        this.plants?.dispose()
         this.effects?.dispose()
-        this.planet = this.critters = this.effects = this.worker = undefined
+        this.planet = this.critters = this.plants = this.effects = this.worker = undefined
         this.disasters = []
     }
 }

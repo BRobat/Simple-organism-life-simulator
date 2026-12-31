@@ -1,3 +1,4 @@
+import { PLANT_STRIDE } from './body.ts';
 import type { FromWorker, ToWorker } from './protocol.ts';
 import { Simulation, TICKS_PER_SECOND } from './simulation.ts';
 import { STRIDE, SnapshotWriter, describe, pick, successor, trace } from './snapshot.ts';
@@ -5,7 +6,8 @@ import { STRIDE, SnapshotWriter, describe, pick, successor, trace } from './snap
 /** Longest stretch of ticks before the worker looks at its messages again. */
 const MAX_SLICE_MS = 30;
 const SNAPSHOT_MS = 1000 / 30;
-const VEGETATION_MS = 500;
+const GROUND_MS = 500;
+const PLANTS_MS = 250;
 const HEIGHTS_MS = 60;
 
 const post = (message: FromWorker, transfer: Transferable[] = []) =>
@@ -18,9 +20,10 @@ let selected = 0;
 let following = false;
 /** Buffers not in use by the renderer. When there are none it is behind, and snapshots are skipped. */
 let buffers: ArrayBuffer[] = [];
+let plantBuffers: ArrayBuffer[] = [];
 
-let last = 0, owed = 0, lastSnapshot = 0, lastVegetation = 0, lastHeights = 0;
-let dirty = true;
+let last = 0, owed = 0, lastSnapshot = 0, lastGround = 0, lastPlants = 0, lastHeights = 0;
+let dirty = true, dirtyPlants = true;
 let terrainVersion = 0;
 let rate = 0, rateTicks = 0, rateSince = 0;
 
@@ -31,16 +34,18 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
         writer = new SnapshotWriter(simulation);
         terrainVersion = simulation.terrain.version;
         speed = message.speed;
-        const bytes = simulation.capacity * 2 * STRIDE * 4;
+        const bodies = message.settings.maxPopulation + simulation.capacity, plants = simulation.capacity;
+        const bytes = bodies * STRIDE * 4, plantBytes = plants * PLANT_STRIDE * 4;
+        plantBuffers = [new ArrayBuffer(plantBytes), new ArrayBuffer(plantBytes)];
         buffers = [new ArrayBuffer(bytes), new ArrayBuffer(bytes), new ArrayBuffer(bytes)];
-        const { radius, resolution, heights, capacity } = simulation.terrain;
-        post({ type: 'terrain', terrain: { radius, resolution, heights, capacity }, capacity: simulation.capacity });
+        const { radius, resolution, heights, moisture } = simulation.terrain;
+        post({ type: 'terrain', terrain: { radius, resolution, heights, moisture }, bodies, plants });
         last = rateSince = performance.now();
         loop();
     } else if (message.type === 'speed') {
         speed = message.speed;
     } else if (message.type === 'recycle') {
-        buffers.push(message.buffer);
+        (message.plants ? plantBuffers : buffers).push(message.buffer);
     } else if (!simulation) {
         return;
     } else if (message.type === 'sculpt') {
@@ -52,10 +57,12 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
         dirty = true;
     } else if (message.type === 'release') {
         simulation.release(message.kind, message.at, message.size, message.count, selected);
-        dirty = true;
+        dirty = dirtyPlants = true;
     } else if (message.type === 'follow') {
         following = message.on;
     } else {
+        dirtyPlants = true;
+        lastPlants = 0;
         selected = pick(simulation, message.origin, message.direction);
         dirty = true;
     }
@@ -73,7 +80,7 @@ function loop(): void {
         if (followed && s.uid.indexOf(selected) < 0) selected = successor(s, followed);
         owed--;
         rateTicks++;
-        dirty = true;
+        dirty = dirtyPlants = true;
         if (performance.now() - now > MAX_SLICE_MS) {
             // too much to simulate in real time: slow down instead of falling further behind
             owed = Math.min(owed, 1);
@@ -97,15 +104,25 @@ function loop(): void {
             sunAngle: s.sunAngle, selected: describe(s, selected),
         }, [buffer]);
     }
-    if (done - lastVegetation > VEGETATION_MS) {
-        lastVegetation = done;
-        const vegetation = Uint8Array.from(s.vegetation, (v) => Math.min(255, v * 255));
+    if (dirtyPlants && plantBuffers.length > 0 && done - lastPlants > PLANTS_MS) {
+        lastPlants = done;
+        dirtyPlants = false;
+        const buffer = plantBuffers.pop()!;
+        post({ type: 'plants', buffer, count: writer.writePlants(new Float32Array(buffer), selected) }, [buffer]);
+    }
+    if (done - lastGround > GROUND_MS) {
+        lastGround = done;
+        const { soil, patchOf } = s;
+        // full at rich volcanic soil
+        const ground = Uint8Array.from(patchOf, (patch) => Math.min(255, soil[patch] * 160));
         const heat = Uint8Array.from(s.disasters.heat, (v) => v * 255);
-        post({ type: 'vegetation', vegetation, heat }, [vegetation.buffer, heat.buffer]);
+        const moisture = Uint8Array.from(s.terrain.moisture, (v) => v * 255);
+        post({ type: 'ground', soil: ground, moisture, heat }, [ground.buffer, moisture.buffer, heat.buffer]);
     }
     if (s.terrain.version !== terrainVersion && done - lastHeights > HEIGHTS_MS) {
         lastHeights = done;
         terrainVersion = s.terrain.version;
+        dirtyPlants = true;
         const heights = s.terrain.heights.slice();
         post({ type: 'heights', heights }, [heights.buffer]);
     }

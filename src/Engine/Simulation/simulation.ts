@@ -1,5 +1,5 @@
 import { BODY_SHAPE, writeBody } from './body.ts';
-import { FIRST_MARKER, G, GENE_COUNT, SAFE_LAND, SAFE_SWIM, express, founderGenes, inherit, randomGenes } from './genes.ts';
+import { FIRST_MARKER, G, GENE_COUNT, ROOTED, SAFE_LAND, SAFE_SWIM, express, founderGenes, inherit, plantGenes, randomGenes } from './genes.ts';
 import type { TraitName, Traits } from './genes.ts';
 import { Grid } from './grid.ts';
 import { Random } from './random.ts';
@@ -10,9 +10,12 @@ import type { TerrainSettings } from './terrain.ts';
 import { BLAST, BURNING, Disasters } from './disasters.ts';
 
 export interface SimulationSettings extends TerrainSettings {
+    /** Animals and plants to begin with. */
     organisms: number;
-    /** Births stop at this population. */
+    plants: number;
+    /** No more animals or plants are born than this. */
     maxPopulation: number;
+    maxPlants: number;
     gravity: number;
     /** How often diseases break out. 0 turns them off. */
     disease: number;
@@ -22,8 +25,10 @@ export interface SimulationSettings extends TerrainSettings {
 
 export const DEFAULT_SETTINGS: SimulationSettings = {
     seed: 1,
-    organisms: 5000,
-    maxPopulation: 20000,
+    organisms: 3000,
+    plants: 9000,
+    maxPopulation: 15000,
+    maxPlants: 20000,
     radius: 16,
     water: 0.5,
     mountains: 1,
@@ -40,8 +45,16 @@ const THINK_INTERVAL = 4;
 /** Neighbours considered per decision. Keeps dense crowds from getting quadratic. */
 const MAX_NEIGHBOURS = 48;
 const GRID_CELL = 0.8;
-/** Vegetation is regrown in this many slices, one per tick. */
-const VEG_SLICES = 60;
+/** Plants stand still, so they live in strides of this many ticks, in turns, and are filed again only now and then. */
+const PLANT_INTERVAL = 16;
+const PLANT_GRID_INTERVAL = 24;
+const PLANT_CELL = 0.5;
+/** They look at their neighbours once in this many strides. */
+const SHADE_INTERVAL = 4;
+/** Soil recovers in this many slices, one per tick. */
+const SOIL_SLICES = 60;
+/** Terrain cells along each side of a patch of soil. */
+const SOIL_CELLS = 4;
 
 // Energy economy, per tick unless noted
 const UPKEEP = 0.045;
@@ -49,11 +62,34 @@ const MOVE_COST = 0.03;
 const PHOTO_INCOME = 1.3;
 const SHADE = 120;             // how much crowding cuts sunlight
 const SHADE_RANGE = 0.6;
-const GRAZE_RATE = 0.55;
-const PLANT_ENERGY = 240;      // per unit of area at full growth
-const REGROWTH = 0.0014;       // share of standing crop
+const GRAZE_RATE = 0.9;
+/** Share of a grown plant that grazing cannot get at, from which it grows back. Sprouts are eaten whole. */
+const STUMP = 0.2;
+const SPROUT = 0.4;
+const REGROWTH = 0.004;       // share of the leaves per tick
+/** Plants considered when looking for food. */
+const MAX_PLANTS = 40;
 const FEED_RATE = 2.2;
 const MEAT_PER_MASS = 60;
+
+// Plants, per tick unless noted
+const LEAF_INCOME = 2.4;
+const ROT_INCOME = 0.22;       // what mushrooms get out of damp litter
+const PLANT_UPKEEP = 0.05;
+const DORMANT = 0.25;          // share of the upkeep that is left at night
+const ROT_YIELD = 0.6;         // there is less in it than in fresh meat
+const CROWDING = 3;            // how much taller neighbours cut the light
+const ELBOW_ROOM = 0.1;       // no seed sprouts closer than this to another plant, and further from wide ones
+const GROWTH_COST = 16;        // energy for each unit of mass
+const RIPENING = 0.0012;       // share of the full fruit
+const SEED_LIFE = 700;         // ticks an animal carries a seed for, at most
+
+// Soil. Plants draw on it, and weathering rock and litter put it back. Litter is everything that was alive:
+// carcasses, droppings and dead plants. It rots by itself, and faster with mushrooms.
+const SOIL_ENERGY = 800;       // energy that plants can make out of a unit of area of rich soil
+const WEATHERING = 0.001;
+const ROT = 0.0012;            // share of the litter that turns into soil
+const DROPPINGS = 0.6;        // share of what is eaten
 const CORPSE_DECAY = 0.0012;
 
 // Disease. Strains fit the family they come from, so a species that takes over is an easy target.
@@ -73,7 +109,7 @@ const ATTACK_COOLDOWN = 12;
 const ALARM_TICKS = 45;
 const EFFECT_TICKS = 10;
 
-export const Activity = { REST: 0, WANDER: 1, GRAZE: 2, HUNT: 3, FEED: 4, FLEE: 5, FIGHT: 6 } as const;
+export const Activity = { REST: 0, WANDER: 1, GRAZE: 2, HUNT: 3, FEED: 4, FLEE: 5, FIGHT: 6, GROW: 7, DORMANT: 8 } as const;
 export const Effect = { NONE: 0, ATTACK: 1, HURT: 2, BIRTH: 3 } as const;
 export const CAUSES = ['hunger', 'age', 'killed', 'drowned', 'driedOut', 'disease', 'burned', 'meteorite'] as const;
 const Cause = { HUNGER: 0, AGE: 1, KILLED: 2, DROWNED: 3, DRIED: 4, DISEASE: 5, BURNED: 6, METEORITE: 7 } as const;
@@ -94,9 +130,18 @@ export class Simulation {
     readonly disasters: Disasters;
 
     tick = 0;
+    /** Everyone alive, and how many of them are plants. */
     population = 0;
+    plants = 0;
     corpses = 0;
+    /** Of animals. Plants come and go by the thousands, so theirs are counted apart. */
     births = 0;
+    plantBirths = 0;
+    plantDeaths = 0;
+    plantsEaten = 0;
+    /** Plants born to animals, and animals born to plants. */
+    tookRoot = 0;
+    pulledUp = 0;
     readonly deaths = new Int32Array(CAUSES.length);
 
     // live ids, critters and corpses separately
@@ -154,12 +199,25 @@ export class Simulation {
     /** What it looked like when it died, see body.ts. */
     readonly corpseBody: Float32Array;
 
-    readonly vegetation: Float32Array;
-    private readonly cellEnergy: number;
+    /** Energy ripe in the fruit of a plant. */
+    readonly ripe: Float32Array;
+    /** The seed an animal has eaten: ticks until it drops, and its genes. */
+    private readonly carried: Int16Array;
+    private readonly seeds: Float32Array;
+    private readonly seedGeneration: Int32Array;
+
+    /** Nutrients per patch of soil, 1 is rich, and the patch every terrain cell belongs to. */
+    readonly soil: Float32Array;
+    /** Dead matter on each patch, in the same unit. */
+    readonly litter: Float32Array;
+    readonly patchOf: Int32Array;
+    private readonly patchCell: Int32Array;
+    private readonly patchEnergy: number;
 
     private readonly freeCritters: Int32Array;
     private readonly freeCorpses: Int32Array;
     private readonly grid: Grid;
+    private readonly plantGrid: Grid;
     private readonly gridIds: Int32Array;
     private nextUid = 1;
     private sunX = 1;
@@ -170,7 +228,7 @@ export class Simulation {
         this.terrain = new Terrain(settings);
         this.random = new Random(settings.seed + 7);
 
-        const n = this.capacity = Math.max(1, settings.maxPopulation, settings.organisms);
+        const n = this.capacity = Math.max(1, settings.maxPopulation, settings.organisms) + Math.max(0, settings.maxPlants, settings.plants);
         const f = (size = n) => new Float32Array(size);
         this.alive = new Int32Array(n);
         this.dead = new Int32Array(n);
@@ -180,7 +238,7 @@ export class Simulation {
             Object.keys(express(new Float32Array(GENE_COUNT).fill(0.5))).map((name) => [name, f()])
         ) as TraitArrays;
         this.uid = new Int32Array(2 * n);
-        this.cell = new Int32Array(n);
+        this.cell = new Int32Array(2 * n);
         this.strength = f();
         this.hx = f(); this.hy = f(); this.hz = f();
         this.wx = f(); this.wy = f(); this.wz = f();
@@ -200,37 +258,56 @@ export class Simulation {
         this.targetUid = new Int32Array(n);
         this.mate = new Int32Array(n).fill(-1);
         this.meat = f(); this.corpseMeat = f(); this.corpseRadius = f(); this.corpseColor = f(n * 3); this.corpseBody = f(n * BODY_SHAPE);
+        this.ripe = f(); this.carried = new Int16Array(n); this.seeds = f(n * GENE_COUNT); this.seedGeneration = new Int32Array(n);
         this.freeCritters = Int32Array.from({ length: n }, (_, i) => n - 1 - i);
         this.freeCorpses = Int32Array.from({ length: n }, (_, i) => 2 * n - 1 - i);
 
         this.grid = new Grid(settings.radius + this.terrain.ceiling + 0.1, GRID_CELL, 2 * n);
         this.gridIds = new Int32Array(2 * n);
 
-        const { capacity, resolution } = this.terrain;
-        this.vegetation = capacity.map((c) => c * 0.7);
-        this.cellEnergy = PLANT_ENERGY * 4 * Math.PI * settings.radius ** 2 / (6 * resolution ** 2);
+        this.plantGrid = new Grid(settings.radius + this.terrain.ceiling + 0.1, PLANT_CELL, n);
+
+        const { resolution } = this.terrain, side = Math.ceil(resolution / SOIL_CELLS), patches = 6 * side * side;
+        this.soil = f(patches);
+        this.litter = f(patches).fill(0.05);
+        this.patchCell = new Int32Array(patches);
+        this.patchOf = new Int32Array(6 * resolution * resolution);
+        for (let c = 0; c < this.patchOf.length; c++) {
+            const a = c % resolution, b = Math.floor(c / resolution) % resolution, face = Math.floor(c / resolution ** 2);
+            const patch = this.patchOf[c] = (face * side + Math.floor(b / SOIL_CELLS)) * side + Math.floor(a / SOIL_CELLS);
+            if (a % SOIL_CELLS === SOIL_CELLS >> 1 && b % SOIL_CELLS === SOIL_CELLS >> 1) this.patchCell[patch] = c;
+        }
+        for (let p = 0; p < patches; p++) this.soil[p] = this.bedrock(p);
+        this.patchEnergy = SOIL_ENERGY * 4 * Math.PI * settings.radius ** 2 / patches;
 
         this.disasters = new Disasters(this.terrain, new Random(settings.seed + 13), settings.volcanoes);
         this.populate();
     }
 
     private populate(): void {
-        for (let k = 0; k < this.settings.organisms; k++) {
-            const i = this.freeCritters[this.capacity - 1 - this.population];
-            randomGenes(this.random, this.genes, i * GENE_COUNT);
-            const swim = express(this.genes, i * GENE_COUNT).swim;
-            // give founders a fair start: look a few times for a spot where they can live
+        const { organisms, plants } = this.settings, { random, terrain, genes } = this;
+        for (let k = 0; k < organisms + plants; k++) {
+            const i = this.freeCritters[this.capacity - 1 - this.population], g = i * GENE_COUNT;
             let x = 0, y = 0, z = 1;
-            for (let attempt = 0; attempt < 12; attempt++) {
-                y = this.random.signed();
-                const angle = this.random.next() * Math.PI * 2, ring = Math.sqrt(1 - y * y);
+            const anywhere = () => {
+                y = random.signed();
+                const angle = random.next() * Math.PI * 2, ring = Math.sqrt(1 - y * y);
                 x = ring * Math.cos(angle); z = ring * Math.sin(angle);
-                const h = this.terrain.heightAt(x, y, z);
-                if (h < 0 ? swim >= SAFE_SWIM : swim <= SAFE_LAND) break;
+                return terrain.heightAt(x, y, z);
+            };
+            // give founders a fair start: look a few times for a spot where they can live
+            if (k < plants) {
+                let h = anywhere();
+                for (let attempt = 0; attempt < 12 && (h < -0.5 || terrain.cold[terrain.cell] > 0.6); attempt++) h = anywhere();
+                plantGenes(random, genes, g, h < 0, random.next() < 0.06);
+            } else {
+                randomGenes(random, genes, g);
+                const swim = express(genes, g).swim;
+                for (let attempt = 0; attempt < 12; attempt++) if (anywhere() < 0 ? swim >= SAFE_SWIM : swim <= SAFE_LAND) break;
             }
-            this.spawn(i, x, y, z, 1, 0.6);
+            this.spawn(i, x, y, z, k < plants ? 0.3 + 0.7 * random.next() : 1, 0.6);
             // stagger ages, or the founders would all die of old age together
-            this.age[i] = this.random.next() * 0.5 * this.traits.lifespan[i];
+            this.age[i] = random.next() * 0.5 * this.traits.lifespan[i];
         }
     }
 
@@ -240,15 +317,17 @@ export class Simulation {
      * Returns how many there was room for.
      */
     release(kind: Release, at: Vec3, size: number, count: number, parent = 0): number {
-        const { random, terrain, genes } = this, limit = Math.min(this.capacity, this.settings.maxPopulation);
+        const { random, terrain, genes } = this, { settings } = this;
         const original = kind === 'copies' ? this.uid.subarray(0, this.capacity).indexOf(parent) : -1;
         if (kind === 'copies' && (parent <= 0 || original < 0)) return 0;
         const wet = terrain.heightAt(...at) < 0;
         let first = original, released = 0;
-        for (; released < count && this.population < limit; released++) {
+        for (; released < count; released++) {
+            if (this.population >= this.capacity) break;
             const i = this.freeCritters[this.capacity - 1 - this.population], g = i * GENE_COUNT;
             if (first >= 0) inherit(random, genes, first * GENE_COUNT, -1, g);
             else founderGenes(random, genes, g, kind, wet);
+            if (genes[g + G.roots] > ROOTED ? this.plants >= settings.maxPlants : this.animals >= settings.maxPopulation) break;
             if (kind !== 'mixed' && first < 0) first = i;
 
             // near the shore, look for a spot on the right side of it
@@ -264,16 +343,18 @@ export class Simulation {
         return released;
     }
 
-    /** Brings slot i to life. Its genes must already be written. (x, y, z) is any vector towards its place. */
+    /** Brings slot i to life, as an animal or as a plant. Its genes must already be written. (x, y, z) is any vector towards its place. */
     private spawn(i: number, x: number, y: number, z: number, growth: number, energyShare: number): void {
         const traits: Traits = express(this.genes, i * GENE_COUNT);
         for (const name in traits) this.traits[name as TraitName][i] = traits[name as TraitName];
 
         this.alive[this.population++] = i;
+        if (traits.rooted) this.plants++;
+        this.ripe[i] = this.carried[i] = 0;
         this.uid[i] = this.nextUid++;
         this.growth[i] = growth;
         this.energy[i] = energyShare * traits.maxEnergy;
-        this.hp[i] = traits.maxHp * growth;
+        this.hp[i] = traits.maxHp * (traits.rooted ? growth * growth : growth);
         this.age[i] = 0;
         this.cooldown[i] = 0;
         this.broodCooldown[i] = 0;
@@ -305,11 +386,16 @@ export class Simulation {
         this.height[i] = h;
         this.cell[i] = this.terrain.cell;
         this.x[i] = x * r; this.y[i] = y * r; this.z[i] = z * r;
-        this.inWater[i] = h < -0.04 ? 1 : 0;
+        this.inWater[i] = h < (this.traits.rooted[i] === 1 ? 0 : -0.04) ? 1 : 0;
         const dot = this.hx[i] * x + this.hy[i] * y + this.hz[i] * z;
         const hx = this.hx[i] - dot * x, hy = this.hy[i] - dot * y, hz = this.hz[i] - dot * z;
         const length = Math.sqrt(hx * hx + hy * hy + hz * hz) || 1;
         this.hx[i] = hx / length; this.hy[i] = hy / length; this.hz[i] = hz / length;
+    }
+
+    /** Everyone who is not rooted. */
+    get animals(): number {
+        return this.population - this.plants;
     }
 
     get sunAngle(): number {
@@ -321,28 +407,47 @@ export class Simulation {
         this.sunX = Math.cos(this.sunAngle);
         this.sunZ = Math.sin(this.sunAngle);
 
-        for (const { direction, reach, impact } of this.disasters.step(this.vegetation)) {
+        for (const { direction, reach, impact } of this.disasters.step()) {
             if (impact) this.blast(direction, reach);
             this.settle(direction, reach);
         }
-        this.regrow();
+        this.weather();
         this.decay();
 
         // The grid may lag a few ticks: queries test real positions, and nobody gets far in that time.
         if (this.tick % THINK_INTERVAL === 1) {
-            this.gridIds.set(this.alive.subarray(0, this.population));
-            this.gridIds.set(this.dead.subarray(0, this.corpses), this.population);
-            this.grid.build(this.gridIds, this.population + this.corpses, this.x, this.y, this.z);
+            const count = this.gather(0);
+            this.gridIds.set(this.dead.subarray(0, this.corpses), count);
+            this.grid.build(this.gridIds, count + this.corpses, this.x, this.y, this.z);
         }
+        // a slot may have changed hands since then, which whoever reads the grid has to check
+        if (this.tick % PLANT_GRID_INTERVAL === 1) this.plantGrid.build(this.gridIds, this.gather(1), this.x, this.y, this.z);
 
         // Backwards, because a death swaps the last critter into its place, and newborns are added at the end.
-        const { alive, uid } = this;
+        const { alive, uid } = this, { rooted } = this.traits;
         for (let k = this.population - 1; k >= 0; k--) {
             const i = alive[k];
+            if (rooted[i] === 1) {
+                if ((uid[i] + this.tick) % PLANT_INTERVAL === 0) {
+                    const cause = this.grow(i);
+                    if (cause >= 0) this.die(k, cause);
+                }
+                continue;
+            }
             if ((uid[i] + this.tick) % THINK_INTERVAL === 0) this.think(i);
             const cause = this.live(i);
             if (cause >= 0) this.die(k, cause);
         }
+    }
+
+    /** Lists all animals, or all plants, in `gridIds`. */
+    private gather(rooted: number): number {
+        let count = 0;
+        for (let k = 0; k < this.population; k++) {
+            const i = this.alive[k];
+            if (this.traits.rooted[i] === rooted) this.gridIds[count++] = i;
+        }
+        return count;
     }
 
     /** Puts everyone around a place back on the ground after it has moved. */
@@ -388,28 +493,43 @@ export class Simulation {
         this.settle(at, size);
     }
 
-    private regrow(): void {
-        const { heat, ash } = this.disasters;
-        const { vegetation } = this, { capacity } = this.terrain;
-        const slice = this.tick % VEG_SLICES;
-        const rate = REGROWTH * VEG_SLICES * (1 - 0.4 * ash);
-        for (let c = slice; c < vegetation.length; c += VEG_SLICES) {
-            const v = vegetation[c], max = capacity[c];
-            if (heat[c] > 0) {
-                heat[c] = heat[c] < 0.01 ? 0 : heat[c] * COOLING ** VEG_SLICES;
-                if (heat[c] > 0.1) { vegetation[c] = 0; continue; }
-            }
-            if (max < 0.01) { vegetation[c] = v * 0.9; continue; }
-            // the constant lets bare ground seed itself again
-            vegetation[c] = v + (v + 0.03) * rate * (1 - v / max);
+    /** What a patch of soil has without any life on it. The deep sea floor is poor. */
+    private bedrock(patch: number): number {
+        const d = this.terrain.cellDirections, o = this.patchCell[patch] * 3;
+        const h = this.terrain.heightAt(d[o], d[o + 1], d[o + 2]);
+        return h < 0 ? 0.7 * Math.exp(h / 0.8) : 0.6;
+    }
+
+    /** Lava cools and soil goes back to what the rock below gives. */
+    private weather(): void {
+        const { heat, enriched } = this.disasters, { soil } = this, slice = this.tick % SOIL_SLICES;
+        for (let c = slice; c < heat.length; c += SOIL_SLICES) {
+            if (heat[c] > 0) heat[c] = heat[c] < 0.01 ? 0 : heat[c] * COOLING ** SOIL_SLICES;
         }
+        for (let p = slice; p < soil.length; p += SOIL_SLICES) {
+            const rotten = this.litter[p] * ROT * SOIL_SLICES;
+            this.litter[p] -= rotten;
+            // rich soil only washes out slowly
+            const lack = this.bedrock(p) - soil[p];
+            soil[p] = Math.min(2, soil[p] + rotten + lack * (lack > 0 ? 1 : 0.15) * WEATHERING * SOIL_SLICES);
+        }
+        for (const c of enriched) soil[this.patchOf[c]] = 1.6;
+        enriched.length = 0;
+    }
+
+    /** Leaves something that was alive on the ground. */
+    private litterAt(cell: number, energy: number): void {
+        const patch = this.patchOf[cell];
+        this.litter[patch] = Math.min(2, this.litter[patch] + energy / this.patchEnergy);
     }
 
     private decay(): void {
         const n = this.capacity;
         for (let k = this.corpses - 1; k >= 0; k--) {
             const id = this.dead[k], c = id - n;
-            this.meat[c] -= CORPSE_DECAY * (this.meat[c] + 8);
+            const rotten = Math.min(this.meat[c], CORPSE_DECAY * (this.meat[c] + 8));
+            this.meat[c] -= rotten;
+            this.litterAt(this.cell[id], rotten);
             if (this.meat[c] > 0.5) continue;
             this.dead[k] = this.dead[--this.corpses];
             this.freeCorpses[n - 1 - this.corpses] = id;
@@ -472,7 +592,7 @@ export class Simulation {
                 const end = grid.start[row + x1 + 1];
                 for (let s = grid.start[row + x0]; s < end; s++) {
                     const j = grid.items[s];
-                    if (j === i || uid[j] === 0) continue;
+                    if (j === i || uid[j] === 0 || (j < n && t.rooted[j] === 1)) continue;
                     const dx = x[j] - px, dy = y[j] - py, dz = z[j] - pz;
                     const dSq = dx * dx + dy * dy + dz * dz;
                     if (dSq > visionSq) continue;
@@ -563,7 +683,8 @@ export class Simulation {
         let throttle = 0.4;
 
         const scared = danger * (0.25 + 1.5 * fear) > 0.45;
-        const fighting = this.alarm[i] > 0 && this.hasTarget(i) && this.target[i] < n;
+        const targeted = this.hasTarget(i) && this.target[i] < n, grazing = targeted && t.rooted[this.target[i]] === 1;
+        const fighting = this.alarm[i] > 0 && targeted && !grazing;
         if (scared && !fighting) {
             this.setTarget(i, -1);
             this.alarm[i] = Math.max(this.alarm[i], 10);
@@ -580,20 +701,30 @@ export class Simulation {
             activity = j >= n ? Activity.FEED : fighting || myMeat < 0.15 ? Activity.FIGHT : Activity.HUNT;
             throttle = reached ? 0 : j >= n ? 0.7 : 1;
         } else {
-            this.setTarget(i, -1);
+            // plants do not run away, so there is no need to look for another one before this one is gone
+            const eats = t.plantGain[i] > 0.05 && hunger > (grazing ? 0.02 : 0.12);
+            const food = !eats ? -1 : grazing && this.foliage(this.target[i]) > 0.08 ? this.target[i] : this.forage(i);
+            this.setTarget(i, food);
+            if (food >= 0) {
+                const dx = x[food] - px, dy = y[food] - py, dz = z[food] - pz;
+                const d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-4;
+                const close = d < size + t.radius[food] * growth[food] * 0.6 + 0.03;
+                activity = Activity.GRAZE;
+                throttle = close ? 0 : 0.45 + 0.4 * hunger;
+                if (!close) { wx = dx / d * 1.6; wy = dy / d * 1.6; wz = dz / d * 1.6; }
+            }
         }
 
         // Feel out the ground ahead, to the left and to the right.
         const reach = 0.2 + 0.3 * vision;
         const here = this.height[i];
         const affinity = genes[gi + G.waterAffinity] * 2 - 1;
-        const appetite = activity === Activity.WANDER ? t.plantGain[i] * (0.15 + hunger) * 8 : 0;
         const maxSlope = t.maxSlope[i] / this.settings.gravity;
         for (let side = -1; side <= 1; side++) {
             const f = side === 0 ? 1 : 0.6, l = side * 0.8;
             const dx = hx * f + sx * l, dy = hy * f + sy * l, dz = hz * f + sz * l;
             const h = terrain.heightAt(px + dx * reach, py + dy * reach, pz + dz * reach);
-            let value = appetite * this.vegetation[terrain.cell];
+            let value = 0;
             if (this.disasters.heat[terrain.cell] > BURNING) value -= 8;
             if (h > 0) {
                 const slope = (h - Math.max(0, here)) / reach;
@@ -610,11 +741,7 @@ export class Simulation {
         }
 
         if (activity === Activity.WANDER) {
-            const crop = this.vegetation[this.cell[i]];
-            if (t.plantGain[i] > 0.15 && crop > 0.12 && hunger > 0.05) {
-                activity = Activity.GRAZE;
-                throttle = 0.35 - 0.25 * crop;
-            } else if (t.photoGain[i] > 0.2) {
+            if (t.photoGain[i] > 0.2) {
                 // leaves work best standing in the sun, away from the shade of others, and sleep at night
                 activity = Activity.REST;
                 throttle = shade > 0.08 ? 0.3 : 0.05;
@@ -647,6 +774,55 @@ export class Simulation {
         this.wx[i] = wx / length; this.wy[i] = wy / length; this.wz[i] = wz / length;
         this.throttle[i] = throttle;
         this.activity[i] = activity;
+    }
+
+    /** The most rewarding plant in sight, or -1. */
+    private forage(i: number): number {
+        const { x, y, z, traits: t, plantGrid: grid, uid } = this;
+        // mostly a glance at what is near, now and then a good look around
+        const px = x[i], py = y[i], pz = z[i], limit = this.random.next() < 0.5 ? 0.5 : t.vision[i];
+        const taste = 1 - 0.8 * t.resistance[i];
+        let best = -1, bestScore = 0, budget = MAX_PLANTS;
+        const sight = Math.min(limit, t.vision[i]), sightSq = sight * sight;
+        const x0 = grid.coordinate(px - sight), x1 = grid.coordinate(px + sight);
+        const y0 = grid.coordinate(py - sight), y1 = grid.coordinate(py + sight);
+        const z0 = grid.coordinate(pz - sight), z1 = grid.coordinate(pz + sight);
+        const flipY = this.random.next() < 0.5, flipZ = this.random.next() < 0.5;
+        for (let zz = z0; zz <= z1; zz++) {
+            const cz = flipZ ? z1 + z0 - zz : zz;
+            for (let yy = y0; yy <= y1; yy++) {
+                const row = (cz * grid.dim + (flipY ? y1 + y0 - yy : yy)) * grid.dim, end = grid.start[row + x1 + 1];
+                for (let s = grid.start[row + x0]; s < end; s++) {
+                    const j = grid.items[s];
+                    if (uid[j] === 0 || t.rooted[j] === 0) continue;
+                    const dx = x[j] - px, dy = y[j] - py, dz = z[j] - pz, dSq = dx * dx + dy * dy + dz * dz;
+                    if (dSq > sightSq) continue;
+                    // do not chase what cannot be followed
+                    if (this.inWater[j] ? t.swim[i] < SAFE_SWIM : t.swim[i] > SAFE_LAND) continue;
+                    const leaves = this.foliage(j) * Math.min(1, this.hp[j] / 12) * this.withinReach(i, j) * (1 - t.armor[j]);
+                    const fruit = this.ripe[j] > 1 ? 1.5 : 0;
+                    if (leaves < 0.03 && fruit === 0) continue;
+                    const score = (leaves + fruit) * (1 - t.poison[j] * taste) / (Math.sqrt(dSq) + 0.15);
+                    if (score > bestScore) { bestScore = score; best = j; }
+                    if (--budget === 0) return best;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** How much of a plant can still be eaten, 0 to 1. */
+    private foliage(j: number): number {
+        const t = this.traits, growth = this.growth[j], full = t.maxHp[j] * growth * growth;
+        const stump = growth < SPROUT ? 0 : STUMP;
+        return Math.max(0, Math.min(1, (this.hp[j] / full - stump) / (1 - stump)));
+    }
+
+    /** Share of a plant's leaves that an animal can get at. Climbers get to the top of trees. */
+    private withinReach(i: number, j: number): number {
+        const t = this.traits, tall = t.tall[j] * this.growth[j];
+        const reach = 2.6 * t.radius[i] * this.growth[i] + 0.35 * (t.maxSlope[i] - 0.3);
+        return reach >= tall ? 1 : Math.max(0.04, (reach / tall) ** 2);
     }
 
     private light(px: number, pz: number, r: number): number {
@@ -682,24 +858,18 @@ export class Simulation {
         if (e < maxEnergy) {
             if (t.photoGain[i] > 0.02) {
                 const r = this.terrain.radius;
-                const sun = PHOTO_INCOME * t.photoGain[i] * appetite * this.light(this.x[i], this.z[i], r) * this.sky(i) / (1 + SHADE * this.shade[i]);
+                // the first roots already pay off for those who rest in the sun
+                const settled = this.activity[i] === Activity.REST ? 1 + 1.2 * t.roots[i] : 1;
+                const sun = PHOTO_INCOME * settled * t.photoGain[i] * appetite * this.light(this.x[i], this.z[i], r) * this.sky(i) / (1 + SHADE * this.shade[i]);
                 this.eaten[i * 3] += sun;
                 e += sun;
-            }
-            if (t.plantGain[i] > 0.05) {
-                const c = this.cell[i], crop = this.vegetation[c];
-                // sparse ground is slow to graze, and so is grazing on the run
-                const bite = Math.min(crop * 0.5 * this.cellEnergy,
-                    GRAZE_RATE * t.plantGain[i] * appetite * crop / (crop + 0.15) * (1 - 0.6 * this.throttle[i]));
-                this.vegetation[c] = crop - bite / this.cellEnergy;
-                this.eaten[i * 3 + 1] += bite;
-                e += bite;
             }
         }
 
         if (this.cooldown[i] > 0) this.cooldown[i] -= pace;
         if (this.target[i] >= 0) e = this.engage(i, e, appetite);
         e -= this.move(i, body);
+        if (this.carried[i] > 0 && --this.carried[i] === 0) this.drop(i);
 
         if (this.sick[i] !== 0) {
             if (this.sick[i] < 0) this.sick[i]++;
@@ -745,7 +915,7 @@ export class Simulation {
                 }
             } else if (this.broodCooldown[i] > 0) {
                 this.broodCooldown[i] -= pace;
-            } else if (e > maxEnergy * 0.75 && this.population < this.settings.maxPopulation) {
+            } else if (e > maxEnergy * 0.75) {
                 e = this.breed(i, e);
             }
         }
@@ -765,9 +935,12 @@ export class Simulation {
         if (j >= n) {
             const bite = Math.min(this.meat[j - n], FEED_RATE * appetite);
             this.meat[j - n] -= bite;
+            this.litterAt(this.cell[i], bite * DROPPINGS);
             this.eaten[i * 3 + 2] += bite * t.meatGain[i];
             return e + bite * t.meatGain[i];
         }
+
+        if (t.rooted[j] === 1) return e < t.maxEnergy[i] ? e + this.graze(i, j, appetite) : e;
 
         if (this.cooldown[i] > 0 || this.hp[j] <= 0) return e;
         this.cooldown[i] = ATTACK_COOLDOWN;
@@ -783,6 +956,203 @@ export class Simulation {
         if (this.menace(j) * courage > this.menace(i) * 0.5) this.setTarget(j, i);
         else this.setTarget(j, -1);
         return e - 0.35 * t.mass[i];
+    }
+
+    /** Takes a bite of a plant, or of its fruit. Returns the energy it gives. */
+    private graze(i: number, j: number, appetite: number): number {
+        const t = this.traits, { hp, ripe } = this;
+        if (ripe[j] > 0) {
+            // fruit are easy to eat, even for those who live off meat, and there are seeds in them
+            const bite = Math.min(ripe[j], FEED_RATE * appetite), gain = bite * Math.max(t.plantGain[i], 0.4 * t.meatGain[i]);
+            ripe[j] -= bite;
+            if (this.carried[i] === 0 && this.random.next() < 0.08) {
+                this.carried[i] = 100 + this.random.next() * SEED_LIFE;
+                this.seedGeneration[i] = this.generation[j] + 1;
+                this.seeds.set(this.genes.subarray(j * GENE_COUNT, (j + 1) * GENE_COUNT), i * GENE_COUNT);
+            }
+            this.eaten[i * 3 + 1] += gain;
+            return gain;
+        }
+        const left = this.foliage(j), full = t.maxHp[j] * this.growth[j] ** 2;
+        const bite = Math.min(this.growth[j] < SPROUT ? hp[j] : left * full,
+            GRAZE_RATE * appetite * this.withinReach(i, j) * (1 - t.armor[j]) * left / (left + 0.12));
+        hp[j] -= bite;
+        // thorns prick and poison hurts, unless the body has learned to deal with it
+        const harm = t.poison[j] * (1 - 0.8 * t.resistance[i]);
+        this.hp[i] -= bite * (0.6 * harm + 0.1 * t.armor[j]);
+        this.litterAt(this.cell[i], bite * DROPPINGS);
+        const gain = bite * t.plantGain[i] * (1 - 0.6 * harm);
+        this.eaten[i * 3 + 1] += gain;
+        return gain;
+    }
+
+    /** One stride of a plant's life. Returns the cause of death, or -1. */
+    private grow(i: number): number {
+        const t = this.traits, { energy, hp, growth, terrain } = this, dt = PLANT_INTERVAL;
+        if (hp[i] <= 0) return Cause.KILLED;
+        if ((this.age[i] += dt) > t.lifespan[i]) return Cause.AGE;
+        if (this.effect[i] !== Effect.NONE) this.effect[i] = Effect.NONE;
+
+        const cell = this.cell[i], patch = this.patchOf[cell], h = this.height[i], maxEnergy = t.maxEnergy[i];
+        if (this.disasters.heat[cell] > BURNING && (hp[i] -= 2 * dt) <= 0) return Cause.BURNED;
+        // fins for leaves only work in the sea, and the other way round
+        const misfit = h < -0.1 ? SAFE_SWIM - t.swim[i] : h > 0 ? t.swim[i] - SAFE_LAND : 0;
+        if (misfit > 0 && (hp[i] -= (0.1 + misfit) * dt) <= 0) return h < 0 ? Cause.DROWNED : Cause.DRIED;
+
+        const body = growth[i] * growth[i];
+        const sun = this.light(this.x[i], this.z[i], terrain.radius);
+        let e = energy[i] - PLANT_UPKEEP * t.upkeep[i] * body * (sun > 0 || t.photoGain[i] < 0.1 ? 1 : DORMANT) * dt;
+        if ((this.uid[i] + this.tick) % (PLANT_INTERVAL * SHADE_INTERVAL) === 0) this.lookAround(i);
+
+        // cold and drought stop growth, unless the body is made for them
+        const warmth = 1 - terrain.cold[cell] * (1 - 0.95 * t.hardy[i]);
+        if (sun > 0 && e < maxEnergy) {
+            const water = h < 0 ? Math.exp(Math.min(0, h + t.tall[i] * growth[i]) / 0.6) : Math.min(1, terrain.moisture[cell] + 0.1 + 0.9 * t.drought[i]);
+            const soil = this.soil[patch], food = soil / (soil + 0.4 - 0.25 * t.roots[i]);
+            const income = LEAF_INCOME * t.photoGain[i] * (t.radius[i] / 0.085) ** 2 * body * sun * this.sky(i) * water * warmth * food * (0.25 + 0.75 * this.foliage(i))
+                / (1 + CROWDING * this.shade[i]) * dt;
+            this.soil[patch] = Math.max(0, soil - income / this.patchEnergy);
+            this.eaten[i * 3] += income;
+            e += income;
+        }
+        if (t.meatGain[i] > 0.05 && e < maxEnergy) {
+            e = this.trap(i, e);
+            // threads in the ground also find what has already rotted
+            const litter = this.litter[patch], damp = h < 0 ? 0.5 : 0.1 + 0.9 * terrain.moisture[cell];
+            const rotten = Math.min(litter * 0.2 * this.patchEnergy,
+                ROT_INCOME * t.appetite[i] * body * litter / (litter + 0.15) * damp * warmth / (1 + CROWDING * this.shade[i]) * dt);
+            this.litter[patch] -= rotten / this.patchEnergy;
+            // whatever the threads cannot use is soil now
+            this.soil[patch] = Math.min(2, this.soil[patch] + rotten * (1 - ROT_YIELD * t.meatGain[i]) / this.patchEnergy);
+            const gain = rotten * ROT_YIELD * t.meatGain[i];
+            this.eaten[i * 3 + 2] += gain;
+            e += gain;
+        }
+        this.activity[i] = sun > 0 || t.photoGain[i] < 0.1 ? Activity.GROW : Activity.DORMANT;
+
+        if (e <= 0) {
+            energy[i] = 0;
+            return (hp[i] -= 0.12 * dt) <= 0 ? Cause.HUNGER : -1;
+        }
+        const pace = t.pace[i], full = t.maxHp[i] * body;
+        if (hp[i] < full && e > maxEnergy * 0.1) {
+            const healed = Math.min(full - hp[i], REGROWTH * full * pace * dt, e * 0.4);
+            hp[i] += healed;
+            e -= healed * 0.5;
+        }
+        if (growth[i] < 1) {
+            const grown = Math.min(1 - growth[i], 0.0022 * pace * dt / (1 + t.mass[i] * 0.35), Math.max(0, e - maxEnergy * 0.08) * 0.5 / (GROWTH_COST * t.mass[i] * growth[i] * 2));
+            growth[i] += grown;
+            hp[i] = Math.min(t.maxHp[i] * growth[i] ** 2, hp[i] + grown * 2 * growth[i] * t.maxHp[i]);
+            e -= grown * 2 * growth[i] * GROWTH_COST * t.mass[i];
+        } else {
+            if (this.ripe[i] < t.fruit[i] && e > maxEnergy * 0.45) {
+                const ripened = Math.min(t.fruit[i] - this.ripe[i], t.fruit[i] * RIPENING * pace * dt);
+                this.ripe[i] += ripened;
+                e -= ripened;
+            }
+            if (this.broodCooldown[i] > 0) this.broodCooldown[i] -= pace * dt;
+            else if (e > maxEnergy * 0.7) e = this.breed(i, e);
+        }
+        energy[i] = e < maxEnergy ? e : maxEnergy;
+        return -1;
+    }
+
+    /** How much light the neighbours of a plant take away, and whose pollen reaches it. */
+    private lookAround(i: number): void {
+        const { x, y, z, genes, traits: t, plantGrid: grid, growth, uid } = this;
+        const px = x[i], py = y[i], pz = z[i], gi = i * GENE_COUNT;
+        const size = t.radius[i] * growth[i], tall = (t.tall[i] * growth[i]) ** 2, sight = size + 0.25;
+        const x0 = grid.coordinate(px - sight), x1 = grid.coordinate(px + sight);
+        let shade = 0, mate = -1, mateSq = sight * sight;
+        for (let cz = grid.coordinate(pz - sight); cz <= grid.coordinate(pz + sight); cz++) {
+            for (let cy = grid.coordinate(py - sight); cy <= grid.coordinate(py + sight); cy++) {
+                const row = (cz * grid.dim + cy) * grid.dim, end = grid.start[row + x1 + 1];
+                for (let s = grid.start[row + x0]; s < end; s++) {
+                    const j = grid.items[s];
+                    if (j === i || uid[j] === 0 || t.rooted[j] === 0) continue;
+                    const dx = x[j] - px, dy = y[j] - py, dz = z[j] - pz, dSq = dx * dx + dy * dy + dz * dz;
+                    const other = t.radius[j] * growth[j], touch = size + other;
+                    if (dSq < touch * touch) {
+                        const above = (t.tall[j] * growth[j]) ** 2;
+                        shade += (1 - Math.sqrt(dSq) / touch) * (0.3 + t.photoGain[j]) * 3 * above / (above + tall) * other * other / (other * other + size * size);
+                    }
+                    if (dSq < mateSq && growth[j] === 1) {
+                        const gj = j * GENE_COUNT;
+                        const dr = genes[gj + G.red] - genes[gi + G.red], dg = genes[gj + G.green] - genes[gi + G.green], db = genes[gj + G.blue] - genes[gi + G.blue];
+                        if (dr * dr + dg * dg + db * db < KIN_DISTANCE_SQ) { mateSq = dSq; mate = j; }
+                    }
+                }
+            }
+        }
+        this.shade[i] = shade;
+        this.mate[i] = mate;
+    }
+
+    /** Whether there is a gap between the plants here that a seed can grow in. */
+    private roomAt(x: number, y: number, z: number): boolean {
+        const { plantGrid: grid, uid, traits: t, growth } = this;
+        const scale = (this.terrain.radius + Math.max(0, this.terrain.heightAt(x, y, z))) / Math.sqrt(x * x + y * y + z * z), near = ELBOW_ROOM + 0.2;
+        x *= scale; y *= scale; z *= scale;
+        const x0 = grid.coordinate(x - near), x1 = grid.coordinate(x + near);
+        for (let cz = grid.coordinate(z - near); cz <= grid.coordinate(z + near); cz++) {
+            for (let cy = grid.coordinate(y - near); cy <= grid.coordinate(y + near); cy++) {
+                const row = (cz * grid.dim + cy) * grid.dim, end = grid.start[row + x1 + 1];
+                for (let s = grid.start[row + x0]; s < end; s++) {
+                    const j = grid.items[s];
+                    if (uid[j] === 0 || t.rooted[j] === 0) continue;
+                    const dx = this.x[j] - x, dy = this.y[j] - y, dz = this.z[j] - z, gap = ELBOW_ROOM + 0.8 * t.radius[j] * growth[j];
+                    if (dx * dx + dy * dy + dz * dz < gap * gap) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Mushrooms feed on the dead around them, and traps snap at whoever comes too close. */
+    private trap(i: number, e: number): number {
+        const { x, y, z, traits: t, grid, growth, uid, capacity: n } = this;
+        const px = x[i], py = y[i], pz = z[i], size = t.radius[i] * growth[i];
+        const threads = size + 0.1 + 0.4 * t.roots[i];
+        const x0 = grid.coordinate(px - threads), x1 = grid.coordinate(px + threads);
+        let left = FEED_RATE * 0.35 * t.appetite[i] * growth[i] * PLANT_INTERVAL;
+        for (let cz = grid.coordinate(pz - threads); cz <= grid.coordinate(pz + threads); cz++) {
+            for (let cy = grid.coordinate(py - threads); cy <= grid.coordinate(py + threads); cy++) {
+                const row = (cz * grid.dim + cy) * grid.dim, end = grid.start[row + x1 + 1];
+                for (let s = grid.start[row + x0]; s < end; s++) {
+                    const j = grid.items[s];
+                    if (uid[j] === 0 || (j < n && t.rooted[j] === 1)) continue;
+                    const dx = x[j] - px, dy = y[j] - py, dz = z[j] - pz, dSq = dx * dx + dy * dy + dz * dz;
+                    if (j >= n) {
+                        if (left <= 0 || dSq > threads * threads) continue;
+                        const bite = Math.min(this.meat[j - n], left);
+                        this.meat[j - n] -= bite;
+                        left -= bite;
+                        this.eaten[i * 3 + 2] += bite * t.meatGain[i];
+                        e += bite * t.meatGain[i];
+                    } else if (t.damage[i] > 0) {
+                        const reach = size + t.radius[j] * growth[j] + 0.03;
+                        if (dSq > reach * reach) continue;
+                        this.hp[j] -= t.damage[i] * growth[i] * (1 - t.armor[j]);
+                        this.alarm[j] = ALARM_TICKS;
+                        this.show(j, Effect.HURT);
+                    }
+                }
+            }
+        }
+        return e;
+    }
+
+    /** An animal gets rid of a seed it has eaten, with something to grow on. */
+    private drop(i: number): void {
+        if (this.population >= this.capacity) return;
+        const child = this.freeCritters[this.capacity - 1 - this.population];
+        inherit(this.random, this.seeds, i * GENE_COUNT, -1, child * GENE_COUNT, this.genes);
+        if (this.genes[child * GENE_COUNT + G.roots] <= ROOTED || this.plants >= this.settings.maxPlants) return;
+        this.spawn(child, this.x[i], this.y[i], this.z[i], 0.2, 0.4);
+        this.generation[child] = this.seedGeneration[i];
+        this.litterAt(this.cell[i], 6);
+        this.plantBirths++;
     }
 
     private show(i: number, effect: number): void {
@@ -837,30 +1207,55 @@ export class Simulation {
         const litter = t.litter[i];
         // cloning works anywhere but wastes more; finding a partner is what being social buys
         const share = 0.6 * e * (paired ? 0.9 : 0.7) / litter;
-        for (let c = 0; c < litter && this.population < n && this.population < this.settings.maxPopulation; c++) {
-            const child = this.freeCritters[n - 1 - this.population];
-            inherit(random, this.genes, i * GENE_COUNT, paired ? partner * GENE_COUNT : -1, child * GENE_COUNT);
-            const spread = 0.12;
-            this.spawn(child, this.x[i] + random.signed() * spread, this.y[i] + random.signed() * spread,
-                this.z[i] + random.signed() * spread, t.birthSize[i], 0);
-            this.energy[child] = Math.min(share, t.maxEnergy[child]);
+        const plant = t.rooted[i] === 1;
+        // tall plants let their seeds fly further
+        const spread = plant ? 0.2 + 0.25 * random.next() + 0.9 * t.tall[i] : 0.12;
+        for (let c = 0; c < litter && this.population < n; c++) {
+            const child = this.freeCritters[n - 1 - this.population], g = child * GENE_COUNT;
+            inherit(random, this.genes, i * GENE_COUNT, paired ? partner * GENE_COUNT : -1, g);
+            const rooted = this.genes[g + G.roots] > ROOTED;
+            if (rooted ? this.plants >= this.settings.maxPlants : this.animals >= this.settings.maxPopulation) continue;
+            const x = this.x[i] + random.signed() * spread, y = this.y[i] + random.signed() * spread, z = this.z[i] + random.signed() * spread;
+            // a seed in the wrong element is lost, and so is one that lands on somebody else
+            if (plant && (this.terrain.heightAt(x, y, z) < 0 !== this.height[i] < 0 || !this.roomAt(x, y, z))) continue;
+            this.spawn(child, x, y, z, t.birthSize[i], 0);
+            this.energy[child] = Math.min(share, this.traits.maxEnergy[child]);
             this.generation[child] = this.generation[i] + 1;
-            this.births++;
+            if (rooted) this.plantBirths++;
+            else this.births++;
+            if (rooted && !plant) this.tookRoot++;
+            else if (!rooted && plant) this.pulledUp++;
         }
         this.broodCooldown[i] = 200;
-        this.show(i, Effect.BIRTH);
+        if (!plant) this.show(i, Effect.BIRTH);
         return e * 0.4;
     }
 
     private die(k: number, cause: number): void {
         const n = this.capacity, i = this.alive[k];
-        this.deaths[cause]++;
+        if (this.traits.rooted[i] === 1) {
+            // plants leave no body, they turn into soil
+            this.plants--;
+            this.plantDeaths++;
+            if (cause === Cause.KILLED) this.plantsEaten++;
+            this.litterAt(this.cell[i], this.energy[i] * 0.5 + Math.max(0, this.hp[i]) * 0.6 + this.ripe[i]);
+        } else {
+            this.deaths[cause]++;
+            this.leaveBody(i);
+        }
+        this.uid[i] = 0;
+        this.alive[k] = this.alive[--this.population];
+        this.freeCritters[n - 1 - this.population] = i;
+    }
 
+    private leaveBody(i: number): void {
+        const n = this.capacity;
         if (this.corpses < n) {
             const id = this.freeCorpses[n - 1 - this.corpses], c = id - n;
             this.dead[this.corpses++] = id;
             this.uid[id] = this.nextUid++;
             this.x[id] = this.x[i]; this.y[id] = this.y[i]; this.z[id] = this.z[i];
+            this.cell[id] = this.cell[i];
             const body = this.growth[i] * this.growth[i];
             this.meat[c] = this.traits.mass[i] * body * MEAT_PER_MASS + this.energy[i] * 0.5;
             this.corpseMeat[c] = this.meat[c];
@@ -868,9 +1263,5 @@ export class Simulation {
             for (let m = 0; m < 3; m++) this.corpseColor[c * 3 + m] = this.genes[i * GENE_COUNT + FIRST_MARKER + m];
             writeBody(this, i, this.corpseBody, c * BODY_SHAPE);
         }
-
-        this.uid[i] = 0;
-        this.alive[k] = this.alive[--this.population];
-        this.freeCritters[n - 1 - this.population] = i;
     }
 }

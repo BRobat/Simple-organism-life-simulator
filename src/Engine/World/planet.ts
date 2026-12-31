@@ -70,7 +70,8 @@ export default class Planet {
         geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
         geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
         geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
-        geometry.setAttribute('aVegetation', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
+        geometry.setAttribute('aSoil', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
+        geometry.setAttribute('aMoisture', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
         geometry.setAttribute('aHeat', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
 
         let v = 0, k = 0
@@ -189,14 +190,18 @@ export default class Planet {
             vertexColors: true,
             shadowSide: THREE.DoubleSide, // with only the far sides, light leaks through at the edges
         })
-        // plants are mixed over the ground color, so an update only uploads one byte per vertex
+        // the state of the soil is mixed over the ground color, so an update only uploads a few bytes per vertex
         material.onBeforeCompile = (shader) => {
             shader.uniforms.uAsh = this.ash
+            shader.uniforms.uSea = { value: this.map.radius }
             shader.vertexShader = shader.vertexShader
-                .replace('void main() {', `attribute float aVegetation;\nattribute float aHeat;\nvarying float vHeat;\nuniform vec4 uAsh[${CLOUDS}];\nvoid main() {`)
+                .replace('void main() {', `attribute float aSoil;\nattribute float aMoisture;\nattribute float aHeat;\nvarying float vHeat;\nuniform float uSea;\nuniform vec4 uAsh[${CLOUDS}];\nvoid main() {`)
                 .replace('#include <color_vertex>', `#include <color_vertex>
-                    vec3 plants = mix(vec3(0.16, 0.3, 0.05), vec3(0.03, 0.17, 0.03), aVegetation);
-                    vColor.rgb = mix(vColor.rgb, plants, smoothstep(0.03, 0.55, aVegetation));
+                    // land without rain is a desert, and rich soil is dark. Snow and bare rock stay as they are
+                    float above = smoothstep(0.02, 0.07, length(position) - uSea);
+                    float earth = above * (1.0 - smoothstep(0.25, 0.6, vColor.b));
+                    vColor.rgb = mix(vColor.rgb, vec3(0.62, 0.42, 0.2), earth * 0.75 * (1.0 - smoothstep(0.15, 0.6, aMoisture)));
+                    vColor.rgb *= mix(1.0, mix(1.15, 0.5, smoothstep(0.1, 0.95, aSoil)), earth * smoothstep(0.1, 0.6, aMoisture));
                     // fresh lava leaves black rock, and ash hangs over the land around
                     vHeat = aHeat;
                     vColor.rgb = mix(vColor.rgb, vec3(0.025, 0.02, 0.02), smoothstep(0.02, 0.3, aHeat));
@@ -211,9 +216,10 @@ export default class Planet {
         return material
     }
 
-    /** What covers the ground, per cell: plants and lava. */
-    setCover(vegetation: Uint8Array, heat: Uint8Array): void {
-        this.spread(vegetation, 'aVegetation')
+    /** What the ground is like, per cell: how rich, how damp, and how hot. */
+    setGround(soil: Uint8Array, moisture: Uint8Array, heat: Uint8Array): void {
+        this.spread(soil, 'aSoil')
+        this.spread(moisture, 'aMoisture')
         this.spread(heat, 'aHeat')
     }
 

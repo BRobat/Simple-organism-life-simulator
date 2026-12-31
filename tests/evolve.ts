@@ -1,30 +1,40 @@
-// npm run evolve -- [seed] [ticks] [radius]: watch the balance over a long run, without a cap getting in the way
+// npm run evolve -- [seed] [ticks] [radius] [share of the usual plants]: watch the balance over a long run
 import { GENES, GENE_COUNT, FIRST_MARKER } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation, TICKS_PER_SECOND } from '../src/Engine/Simulation/simulation.ts';
 import { STRIDE, SnapshotWriter } from '../src/Engine/Simulation/snapshot.ts';
 
-const [seed = 5, ticks = 108000, radius = 16] = process.argv.slice(2).map(Number);
+const [seed = 5, ticks = 108000, radius = 16, plants = 1] = process.argv.slice(2).map(Number);
+const area = (radius / DEFAULT_SETTINGS.radius) ** 2, of = (count: number) => Math.round(count * area);
 const s = new Simulation({
-    ...DEFAULT_SETTINGS, seed, radius, organisms: 20 * radius ** 2, maxPopulation: 100 * radius ** 2,
+    ...DEFAULT_SETTINGS, seed, radius, organisms: of(DEFAULT_SETTINGS.organisms), plants: of(DEFAULT_SETTINGS.plants * plants),
+    maxPopulation: of(DEFAULT_SETTINGS.maxPopulation), maxPlants: of(DEFAULT_SETTINGS.maxPlants),
 });
 const writer = new SnapshotWriter(s), buffer = new Float32Array(s.capacity * 2 * STRIDE);
 const every = Math.max(1, Math.floor(ticks / 12));
 
+let started = performance.now();
 for (let t = 1; t <= ticks; t++) {
     s.step();
     if (t % every) continue;
-    const { stats } = writer.write(buffer, 0), n = stats.population || 1;
-    const share = (count: number) => `${Math.round(count / n * 100)}%`;
-    console.log(`\n${(t / TICKS_PER_SECOND / 60).toFixed(0)} min: ${stats.population} critters, sun ${share(stats.sunFeeders)}, `
+    const ms = (performance.now() - started) / every;
+    const { stats } = writer.write(buffer, 0), n = stats.population || 1, p = stats.plants || 1;
+    const share = (count: number, all = n) => `${Math.round(count / all * 100)}%`;
+    const soil = s.soil.reduce((sum, value) => sum + value, 0) / s.soil.length;
+    console.log(`\n${(t / TICKS_PER_SECOND / 60).toFixed(1)} min (${ms.toFixed(1)} ms per tick): ${stats.population} animals, sun ${share(stats.sunFeeders)}, `
         + `plants ${share(stats.grazers)}, meat ${share(stats.meatEaters)}, in water ${share(stats.swimming)}, sick ${share(stats.sick)}, `
         + `deaths ${JSON.stringify(stats.deaths)}`);
+    console.log(`${stats.plants} plants, trees ${share(stats.trees, p)}, cacti ${share(stats.cacti, p)}, seaweed ${share(stats.seaweeds, p)}, `
+        + `mushrooms ${share(stats.mushrooms, p)}, traps ${share(stats.traps, p)}; ${stats.plantBirths} sprouted, `
+        + `${stats.plantDeaths} died, ${stats.plantsEaten} of them eaten, ${stats.tookRoot} born to animals, ${stats.pulledUp} animals born to plants; soil ${soil.toFixed(2)}, litter ${(s.litter.reduce((sum, value) => sum + value, 0) / s.litter.length).toFixed(2)}`);
     // mean and standard deviation: a deviation near 0 means everyone has settled on the same value
-    console.log(GENES.slice(0, FIRST_MARKER).map((name, g) => {
-        let sum = 0, squares = 0;
+    for (const rooted of [0, 1]) console.log((rooted ? 'plants:  ' : 'animals: ') + GENES.slice(0, FIRST_MARKER).map((name, g) => {
+        let sum = 0, squares = 0, count = 0;
         for (let k = 0; k < s.population; k++) {
+            if (s.traits.rooted[s.alive[k]] !== rooted) continue;
             const value = s.genes[s.alive[k] * GENE_COUNT + g];
-            sum += value; squares += value * value;
+            sum += value; squares += value * value; count++;
         }
-        return `${name} ${(sum / n).toFixed(2)}±${Math.sqrt(Math.max(0, squares / n - (sum / n) ** 2)).toFixed(2)}`;
+        return `${name} ${(sum / count).toFixed(2)}±${Math.sqrt(Math.max(0, squares / count - (sum / count) ** 2)).toFixed(2)}`;
     }).join('  '));
+    started = performance.now();
 }
