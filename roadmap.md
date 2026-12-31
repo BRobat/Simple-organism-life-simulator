@@ -24,11 +24,11 @@ The aim is a full civilization that grows by itself: nobody scripts it, it can f
 
 7. Farming and herding as habits: seeds carried home, milk, hunters driven off. Fire does not clear land yet
    And tools that do what their materials allow, joined out of two things
+8. Crafts and trade: baskets, cloaks, bronze, practice and masters, prices, bargains between neighbouring houses
 
 ## Next
 
-8. **Crafts.** Flakes, clay and pots are there, and houses that remember how things are done. Still missing: hide, fibre and tin, with the same few properties. Houses that are workshops: kiln, smithy, weaver. Critters that are good at one thing do that and live off the stores of the others. Baskets carry more than one thing, tin and copper make bronze.
-9. **Trade and roads.** Goods go from where there are many to where there are few. Feet wear paths, paths become roads, and those are faster. Boats cross the sea.
+9. **Workshops and roads.** Houses that are workshops: kiln, smithy, weaver. Bronze is made of copper and ore, tin is still missing. Feet wear paths, paths become roads, and those are faster. Boats cross the sea.
 10. **Towns.** Buildings that belong to everybody: storehouse, well, wall, meeting place. Leaders who are followed because it went well for those who did. Rules on sharing and on punishing those who cheat.
 11. **More war and peace.** Grudges, wars and raids are there. Still missing: borders, alliances between peoples with similar signs, tribute, refugees who bring their skills along.
 12. **Writing.** Knowledge that outlives those who have it, kept in a place that can burn. Calendars, monuments, beliefs that hold many villages together.

@@ -1,13 +1,13 @@
 import { Grid } from './grid.ts';
 
 /** Things that lie around and can be picked up. 0 is nothing. */
-export const Item = { STONE: 1, STICK: 2, BONE: 3, COAL: 4, ORE: 5, COPPER: 6, CLAY: 7, FLAKE: 8, POT: 9 } as const;
-export const ITEMS = ['stone', 'stick', 'bone', 'coal', 'ore', 'copper', 'clay', 'flake', 'pot'] as const;
+export const Item = { STONE: 1, STICK: 2, BONE: 3, COAL: 4, ORE: 5, COPPER: 6, CLAY: 7, FLAKE: 8, POT: 9, FIBRE: 10, HIDE: 11, BASKET: 12, CLOAK: 13, BRONZE: 14 } as const;
+export const ITEMS = ['stone', 'stick', 'bone', 'coal', 'ore', 'copper', 'clay', 'flake', 'pot', 'fibre', 'hide', 'basket', 'cloak', 'bronze'] as const;
 /** What a critter can know, one bit each. The first three are ways to use a thing, see Use. */
-export const Skill = { FIRE: 8, MINING: 16, SMELTING: 32, MILLS: 64, STEAM: 128, JOINING: 256, SHAPING: 512 } as const;
+export const Skill = { FIRE: 8, MINING: 16, SMELTING: 32, MILLS: 64, STEAM: 128, JOINING: 256, SHAPING: 512, WEAVING: 1024 } as const;
 /** What a thing can be used for, which are the first three skills. */
 export const Use = { CRACK: 1, REACH: 2, HIT: 4 } as const;
-export const SKILLS = 10;
+export const SKILLS = 11;
 export const ALL_SKILLS = (1 << SKILLS) - 1;
 
 /** Floats per item for the renderer: place, and kind plus a number of its own from 0 to 1. */

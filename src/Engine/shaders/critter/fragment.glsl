@@ -8,6 +8,7 @@ varying vec4 vTraits;
 varying vec3 vGaze;
 varying float vLid;
 varying float vPart;
+varying float vWorn;
 varying float vCorpse;
 varying float vSelected;
 varying float vEffect;
@@ -64,9 +65,18 @@ void main() {
         color = vec3(0.09, 0.1, 0.12);
     } else if (part == 19) {
         color = vec3(0.5, 0.17, 0.08);
+    } else if (part == 10 || part == 20 || part == 22) {
+        color = vec3(0.42, 0.3, 0.1) * (0.75 + 0.25 * step(0.5, fract(vLocal.y * 9.0)));
+    } else if (part == 21 || part == 23) {
+        color = vec3(0.2, 0.1, 0.05);
+    } else if (part == 24) {
+        color = vec3(0.6, 0.4, 0.1);
     } else if (part == 3 || part == 5 || part == 7) {
         color = mix(skin, dark, 0.4);
     }
+
+    // a cloak of hide over the back
+    if (part == 0 && vWorn > 0.5 && vWorn < 1.5 && vLocal.y > -0.25 + 0.1 * sin(vLocal.z * 14.0) && vLocal.z < 0.45) color = vec3(0.2, 0.1, 0.05);
 
     // the sign of its people, painted around the chest and over the head
     if (vSign > 0.5) {

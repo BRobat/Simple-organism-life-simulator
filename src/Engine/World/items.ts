@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { ITEM_STRIDE } from '../Simulation/items.ts'
 import { haftOf, headOf } from '../Simulation/materials.ts'
-import { axe, bone, pot, stick, stone } from './critter-geometry.ts'
+import { axe, basket, bone, pot, stick, stone } from './critter-geometry.ts'
 
 /** Everything that lies on the ground, one instanced draw call each. */
 export default class GroundItems {
@@ -18,6 +18,11 @@ export default class GroundItems {
             { geometry: stone(), color: '#a98763', size: 0.12 },
             { geometry: stone().scale(1, 0.4, 0.7), color: '#5d646e', size: 0.09 },
             { geometry: pot(), color: '#b5623a', size: 0.14 },
+            { geometry: lying(stick(3)).scale(1, 0.5, 2.5), color: '#9aa04e', size: 0.13 },
+            { geometry: stone().scale(1.3, 0.2, 1), color: '#7a5236', size: 0.16 },
+            { geometry: basket(), color: '#b8924e', size: 0.16 },
+            { geometry: stone().scale(1.1, 0.3, 0.9), color: '#6a3f26', size: 0.17 },
+            { geometry: lying(axe()), color: '#c9a040', size: 0.2 },
         ]
         this.meshes = kinds.map(({ geometry, color, size }) => {
             geometry.scale(size, size, size)

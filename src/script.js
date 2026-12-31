@@ -1,5 +1,6 @@
 import Engine from './Engine/engine.ts'
 import Preview from './Engine/World/preview.ts'
+import { CRAFTS } from './Engine/Simulation/crafts.ts'
 import { GENES, G, SAFE_LAND, SAFE_SWIM } from './Engine/Simulation/genes.ts'
 import { MEMES, M, reason } from './Engine/Simulation/culture.ts'
 import { HOUSES } from './Engine/Simulation/structures.ts'
@@ -176,11 +177,12 @@ byId('restartAction').addEventListener('click', () => {
 
 // --- Live info ---
 
-const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting', 'growing', 'dormant', 'on a raid', 'milking']
+const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting', 'growing', 'dormant', 'on a raid', 'milking', 'trading']
 const PLANTS = { herb: 'herb or bush', tree: 'tree', cactus: 'cactus', seaweed: 'seaweed', mushroom: 'mushroom', trap: 'meat-eating plant' }
-const TOOLS_HELD = ['nothing', 'a stone', 'a stick', 'a bone', 'coal', 'copper ore', 'a copper axe', 'clay', 'a sharp flake', 'a pot']
+const TOOLS_HELD = ['nothing', 'a stone', 'a stick', 'a bone', 'coal', 'copper ore', 'a copper axe', 'clay', 'a sharp flake', 'a pot', 'fibre', 'a hide', 'a basket', 'a cloak', 'a bronze axe']
 const nameTool = (kind) => kind > 15 ? `${TOOLS_HELD[kind & 15]} joined with ${TOOLS_HELD[kind >> 4]}` : TOOLS_HELD[kind]
-const TRICKS = ['cutting and cracking', 'reaching high', 'hitting', 'making fire', 'mining', 'what fire does', 'windmills', 'steam engines', 'joining things', 'splitting stone']
+const TRICKS = ['cutting and cracking', 'reaching high', 'hitting', 'making fire', 'mining', 'what fire does', 'windmills', 'steam engines', 'joining things', 'splitting stone', 'weaving and sewing']
+const EXPERTS = ['miners', 'smiths and potters', 'weavers and toolmakers', 'traders', 'fighters']
 const known = (knows) => TRICKS.filter((_, k) => knows >> k & 1).join(', ') || 'nothing yet'
 const MACHINES = [, 'windmill', 'steam engine']
 const HOUSE_NAMES = { tent: 'tents', fort: 'forts', longhouse: 'longhouses', granary: 'granaries', earthHouse: 'earth houses' }
@@ -259,6 +261,9 @@ const worldRows = () => {
         row('learned from old houses', stats.studied),
         row('stones split', stats.flaked),
         row('pots made', stats.potted),
+        row('baskets and cloaks made', stats.woven),
+        row('worn now', stats.worn),
+        row('bronze cast', stats.alloyed),
         row('tools joined', stats.joined),
         row('joined tools in use', stats.joinedHeld),
         title('Culture'),
@@ -272,6 +277,9 @@ const worldRows = () => {
         row('seeds planted', stats.planted),
         row('of those, in fields', stats.fields),
         row('milk', Math.round(stats.milked)),
+        title('Specialists and trade'),
+        ...EXPERTS.map((name, k) => row(name, stats.experts[k])),
+        row('bargains', stats.trades),
         title('War'),
         ...stats.wars.slice(0, 4).map(([a, b]) => row(`${peopleName((a + 0.5) / PEOPLES)} and ${peopleName((b + 0.5) / PEOPLES)}`, 'at war')),
         ...(stats.wars.length > 4 ? [row('more wars', stats.wars.length - 4)] : []),
@@ -311,7 +319,8 @@ const critterRows = (critter) => {
         row('energy', `${Math.round(critter.energy)} / ${Math.round(traits.maxEnergy)}`),
         row('age', `${Math.round(critter.age / traits.lifespan * 100)}%`),
         row('generation', critter.generation),
-        ...(traits.grasp > 0 ? [row('holds', nameTool(critter.holding)), row('knows', known(critter.knows))] : []),
+        ...(traits.grasp > 0 ? [row('holds', nameTool(critter.holding)), row('wears', TOOLS_HELD[critter.wears]), row('knows', known(critter.knows)),
+            ...CRAFTS.map((craft, k) => [craft, critter.practice[k]]).filter(([, value]) => value > 0.1).map(([craft, value]) => row(`good at ${craft}`, bar(value)))] : []),
         ...(plant && traits.fruit > 0 ? [row('fruit', bar(critter.ripe / traits.fruit))] : []),
         ...(critter.home ? [
             title('Home'),

@@ -7,7 +7,9 @@ import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulatio
 import { M, MEME_COUNT, bend, samePeople } from '../src/Engine/Simulation/culture.ts';
 import { HOUSES, Machine, MAX_FUEL, MAX_WOOD, QUALITIES, houseFor } from '../src/Engine/Simulation/structures.ts';
 import { ALL_SKILLS, ITEMS, Item, Skill, Use } from '../src/Engine/Simulation/items.ts';
-import { EDGE, LENGTH, RAW, TOUGH, blow, fired, join, remains, struck } from '../src/Engine/Simulation/materials.ts';
+import { EDGE, LENGTH, RAW, TOUGH, blow, fired, join, remains, struck, worked } from '../src/Engine/Simulation/materials.ts';
+import { CRAFT_COUNT, Craft, apprentice, exercise } from '../src/Engine/Simulation/crafts.ts';
+import { offer, price, put, space } from '../src/Engine/Simulation/trade.ts';
 import { Feuds, PEOPLES, WAR } from '../src/Engine/Simulation/war.ts';
 import { Random } from '../src/Engine/Simulation/random.ts';
 import { PLANT_STRIDE } from '../src/Engine/Simulation/body.ts';
@@ -913,7 +915,8 @@ test('ore and fuel make copper, which does the work of a stone and a bone but no
     for (let t = 0; t < 400 && s.smelted === 0; t++) { s.energy[i] = 0.9 * s.traits.maxEnergy[i]; s.step(); }
     assert.equal(s.smelted, 1);
     assert.equal(s.holding[i], Item.COPPER);
-    assert.ok(s.structures.fuel[hut] <= 50 - 12);
+    // practice saves fuel, but never more than 40 %
+    assert.ok(s.structures.fuel[hut] <= 50 - 12 * 0.6);
     const inside = s as unknown as { gets(i: number, use: number): number };
     s.knows[i] = ALL_SKILLS;
     assert.ok(inside.gets(i, Use.CRACK) > 0.5 && inside.gets(i, Use.HIT) > 0.5 && inside.gets(i, Use.REACH) < 0.25);
@@ -1047,6 +1050,55 @@ test('two peoples live in peace until there is a reason, and then fight', () => 
     // somebody hot-headed is always around
     assert.ok(calm < 4 && fallen > 2 * calm + 6, `${calm} fell in peace, ${fallen} in the war`);
     assert.ok(fallen > 0.8 * killed);
+});
+
+test('traders swap what both houses have too much of, and take to it', () => {
+    const { s, huts: [ours, theirs], live } = neighbours({ trading: 1 }), h = s.structures;
+    h.pots[ours] = 4; h.stone[ours] = 0;
+    h.pots[theirs] = 0; h.stone[theirs] = 9;
+    live(6000, () => s.trades > 0 && h.stone[ours] > 0);
+    assert.ok(s.trades > 0, 'a bargain');
+    assert.ok(h.pots[theirs] > 0 && h.stone[ours] > 0, 'both sides got something');
+    assert.ok(h.pots[ours] + h.pots[theirs] <= 4 && h.stone[ours] + h.stone[theirs] <= 9, 'nothing comes out of nowhere');
+    const { practice } = s;
+    assert.ok(practice.some((value, k) => k % CRAFT_COUNT === Craft.TRADE && value > 0.2), 'and somebody got better at it');
+});
+
+test('a price falls with what a house has, and nobody buys what is as dear at home', () => {
+    const { s, huts: [a, b] } = neighbours({}), h = s.structures;
+    for (const id of [a, b]) { h.store[id] = h.fuel[id] = h.stone[id] = h.pots[id] = 0; h.wood[id] = 3; h.shelf.fill(0, id * 16, id * 16 + 16); }
+    assert.equal(offer(h, a, b, 6).count, 0);
+    const dear = price(h, a, Item.POT);
+    put(h, a, Item.POT, 4);
+    assert.ok(price(h, a, Item.POT) < dear);
+    assert.deepEqual([offer(h, a, b, 6).good, offer(h, a, b, 2).count, offer(h, b, a, 6).count], [Item.POT, 2, 0]);
+    assert.ok(offer(h, a, b, 6, price(h, a, Item.POT) * 1.5).count <= 1, 'no more than the other side pays for');
+    assert.equal(space(h, a, Item.POT), 0);
+});
+
+test('practice makes masters, who pass a part of it on', () => {
+    const practice = new Float32Array(CRAFT_COUNT * 2);
+    for (let k = 0; k < 10; k++) exercise(practice, 0, Craft.DIG);
+    assert.ok(practice[Craft.DIG] > 0.8 && practice[Craft.DIG] < 1);
+    const master = practice[Craft.DIG];
+    for (let k = 0; k < 20; k++) apprentice(practice, 0, CRAFT_COUNT);
+    assert.ok(practice[CRAFT_COUNT + Craft.DIG] > 0.5 && practice[CRAFT_COUNT + Craft.DIG] < master, 'but not all of it');
+    for (let k = 0; k < 20; k++) exercise(practice, 0, Craft.HANDS);
+    assert.ok(practice[Craft.DIG] < 0.5 * master, 'who does something else forgets');
+});
+
+test('hands make baskets and cloaks, which are worn, and two metals make bronze', () => {
+    assert.deepEqual([worked(Item.FIBRE), worked(Item.HIDE), worked(Item.STONE)], [Item.BASKET, Item.CLOAK, 0]);
+    assert.equal(fired(join(Item.COPPER, Item.ORE)), Item.BRONZE);
+    assert.ok(EDGE[Item.BRONZE] > EDGE[Item.COPPER] && TOUGH[Item.BRONZE] > TOUGH[Item.COPPER]);
+    const { s, i } = household(0, Skill.WEAVING, Item.HIDE);
+    for (let t = 0; t < 3000 && s.wears[i] === 0; t++) {
+        s.energy[i] = 0.9 * s.traits.maxEnergy[i];
+        if (s.holding[i] === 0) s.holding[i] = Item.HIDE;
+        s.step();
+    }
+    assert.equal(s.wears[i], Item.CLOAK);
+    assert.ok(s.woven > 0 && s.practice[i * CRAFT_COUNT + Craft.HANDS] > 0);
 });
 
 test('raiders carry home what others have in store, and are hated for it', () => {

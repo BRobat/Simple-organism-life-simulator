@@ -27,6 +27,7 @@ varying vec4 vTraits;
 varying vec3 vGaze;       // eyes: where the pupil is
 varying float vLid;       // eyes: 0 open, 1 shut
 varying float vPart;
+varying float vWorn;
 varying float vCorpse;   // 0 alive, 1 just died, 2 nothing but bones
 varying float vSelected;
 varying float vEffect;
@@ -82,12 +83,13 @@ void main() {
     float legLength = (0.42 + 0.5 * walking) * (1.0 - 0.55 * swim) * (1.0 - 0.3 * baby);
     float crouch = asleep * (1.0 - water) * 0.75;
     // Hands are front legs that have better things to do than walk. On all fours one of them is lifted to hold something.
-    float held = floor(aHands.w + 0.01);
+    float code = floor(aHands.w + 0.01);
+    float worn = floor(code / 256.0 + 0.001), held = code - worn * 256.0;
     float full = step(0.5, held);
     // see materials.ts
     float haft = floor(held / 16.0 + 0.01), head = held - haft * 16.0;
     float rear = 0.95 * smoothstep(0.08, 0.9, aHands.z) * land * (1.0 - asleep) * (1.0 - 0.6 * feeding);
-    float strike = step(0.25, aHands.w - held) * full * sin(uTime * 14.0) * 0.6;
+    float strike = step(0.25, aHands.w - code) * full * sin(uTime * 14.0) * 0.6;
     float headSize = 0.5 + 0.13 * baby + 0.07 * diet + 0.1 * aHands.y;
 
     // the body is narrow at the hips, and what grows on it has to follow
@@ -198,6 +200,10 @@ void main() {
         p = mix(p, fold, asleep * 0.8) * size;
         p.xz += along * along * 0.09 * vec2(sin(uTime * 1.8 + aSide + own), cos(uTime * 1.5 + aSide)) * alive;
         p += base * body * 0.96;
+    } else if (part == 10) {
+        // a basket on the back
+        grow = step(1.5, worn);
+        p = p * vec3(0.85, 0.8, 0.85) + vec3(0.0, body.y * 0.75, -body.z * 0.25);
     } else if (part >= 11) {
         // what it holds stands upright in its right front paw
         // coal (4) and ore (5) are lumps like a stone (1), and copper (6) sits on a stick (2)
@@ -205,6 +211,8 @@ void main() {
         float slot = float(part) - 10.0;
         bool lump = (head > 3.5 && head < 5.5) || head > 6.5, onHead = lump ? slot == 1.0 : slot == head, onHaft = slot == haft || (slot == 1.0 && ((haft > 3.5 && haft < 5.5) || haft > 6.5));
         if (abs(head - 6.0) < 0.5 && haft < 0.5 && slot == 2.0) onHaft = true;
+        // a bronze axe looks like one of copper, but for the colour
+        if (abs(head - 14.0) < 0.5) { lump = false; onHead = slot == 6.0; if (haft < 0.5 && slot == 2.0) onHaft = true; }
         grow = onHead || onHaft ? 1.0 : 0.0;
         float size = part == 11 ? (abs(head - 8.0) < 0.5 ? 0.5 : 0.75) : part == 13 ? 1.15 : 1.5;
         mat3 tilt = turnX(rear + 0.35 + strike);
@@ -263,7 +271,8 @@ void main() {
     vLocal = position;
     vColor = aColor.rgb;
     vTraits = aTraits;
-    vPart = part == 11 && ((head > 3.5 && head < 5.5) || head > 6.5) ? head + 10.0 : aPart;
+    vPart = part == 11 && ((head > 3.5 && head < 5.5) || head > 6.5) ? head + 10.0 : part == 16 && head > 13.5 ? 24.0 : aPart;
+    vWorn = worn;
     vCorpse = corpse * (2.0 - aLook.y);
     vSelected = bit(state, 4.0);
     vSick = bit(state, 16.0);

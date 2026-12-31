@@ -15,6 +15,8 @@ interface Material {
     /** What becomes of it, by Item, when something hard strikes it, and in a hot fire. */
     struck?: number;
     fired?: number;
+    /** And in clever hands, if it is soft. */
+    worked?: number;
 }
 
 // by Item, from 1
@@ -29,6 +31,11 @@ const MATERIALS: (Material | null)[] = [
     { hard: 0, heavy: 0.6, long: 0, tough: 0.3, burns: false, fired: Item.POT },      // clay
     { hard: 0.95, heavy: 0.3, long: 0.1, tough: 0.4, burns: false },                  // flake
     { hard: 0.3, heavy: 0.5, long: 0, tough: 0.1, burns: false },                     // pot
+    { hard: 0, heavy: 0.1, long: 0.2, tough: 0.3, burns: true, worked: Item.BASKET }, // fibre
+    { hard: 0, heavy: 0.3, long: 0.1, tough: 0.6, burns: true, worked: Item.CLOAK },  // hide
+    { hard: 0, heavy: 0.2, long: 0.1, tough: 0.5, burns: true },                      // basket
+    { hard: 0, heavy: 0.3, long: 0.1, tough: 0.6, burns: true },                      // cloak
+    { hard: 1.05, heavy: 0.9, long: 0.2, tough: 16, burns: false },                   // bronze
 ];
 
 /** Two things joined are a number of their own: the harder one, the head, in the lower four bits, and the other one above. */
@@ -68,7 +75,13 @@ export const RAW = ITEMS.length;
 export const ALL_KINDS = Array.from({ length: KINDS }, (_, kind) => kind).filter((kind) => WEIGHT[kind] > 0);
 
 /** What fire makes of it, or 0. */
-export const fired = (kind: number) => isJoined(kind) ? 0 : MATERIALS[kind]?.fired ?? 0;
+export const fired = (kind: number) => isJoined(kind) ? kind === ALLOY ? Item.BRONZE : 0 : MATERIALS[kind]?.fired ?? 0;
+/** Metals that melt together are harder than each of them. */
+const ALLOY = join(Item.COPPER, Item.ORE);
+/** What hands make of it, or 0. */
+export const worked = (kind: number) => isJoined(kind) ? 0 : MATERIALS[kind]?.worked ?? 0;
+/** Too good to be left behind. */
+export const isMetal = (kind: number) => kind === Item.COPPER || kind === Item.BRONZE;
 /** What a blow makes of it, or 0. A handle stays on. */
 export function struck(kind: number): number {
     const head = MATERIALS[headOf(kind)]?.struck ?? 0;

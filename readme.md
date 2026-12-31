@@ -76,6 +76,7 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - Two things can be joined, if somebody finds out how. An edge on a handle cuts better, a weight on a long arm hits harder, two sticks reach further. Too heavy a tool is hard to swing for the small. The weakest part breaks first, and the rest stays in the hand. There is no list of recipes, and most pairs are useless.
 - A cutting edge also takes wood off trees, digs, and moves earth.
 - Things can change (`struck`, `fired`). A blow splits a stone into a flake, which is sharper and lighter and does not last. Fire turns ore into copper, and clay from the shore into pots. Pots stand at the house, where up to four hold more food and keep it for longer.
+- Small plants leave fibre and big carcasses leave a hide. Hands make a basket of the one and a cloak of the other. Both are worn on the back: a cloak keeps warm and softens blows, a basket holds more on a trip or a raid. Copper joined with ore becomes bronze in the fire, which is harder and lasts longer.
 - What a critter knows is not inherited. It is found out by trying (`use`), seen from a neighbour who is doing it, or told by one with a culture, who picks something it knows itself (`think`). The young learn twice as fast.
 - A house keeps traces of what was done in it (`Structures.traces`). Whoever lives there later can work it out from them, so a skill can outlive those who had it, for as long as the house stands.
 
@@ -85,6 +86,13 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - `fierceness`, `caution` and `togetherness` bend an instinct, the more the bigger the brain. `sharing` feeds hungry friends, `restraint` spares plants, `planting` gives seeds a better start.
 - One meme is copied at a time, with small mistakes, and replaces an old one only when the other critter is better fed. Now and then somebody invents one.
 - `sign` is the colour of a painted band. Those with about the same colour are a people and hardly attack each other.
+
+### Crafts and trade
+
+- Whoever does something gets better at it (`crafts.ts`): digging, firing, handwork, trading and fighting. Doing something else makes it fade. Nobody is given a job, but the good ones find the work more worthwhile, so they do more of it. Masters pass a part of what they can do on to those around them.
+- A house keeps spare things on a shelf, and who lives there takes what it needs.
+- Everything has a price in every house (`trade.ts`), which falls with how much of it is there. `trading` makes a critter carry what is cheap at home to a neighbour where it is dear, and bring back what is dear at home. Both sides have to gain, or it goes home with what it brought.
+- Trade makes up for grudges, and traders learn from the traces in the houses they visit. Nobody trades with a people it is at war with.
 
 ### Building
 

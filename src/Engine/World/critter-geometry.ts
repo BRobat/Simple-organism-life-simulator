@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 /** Parts of the body. The vertex shader poses each one according to the critter's traits. */
-export const Part = { BODY: 0, HEAD: 1, EYE: 2, EAR: 3, HORN: 4, LEG: 5, TAIL: 6, FIN: 7, LEAF: 8, SPIKE: 9, STONE: 11, STICK: 12, BONE: 13, BLADE: 16 } as const
+export const Part = { BODY: 0, HEAD: 1, EYE: 2, EAR: 3, HORN: 4, LEG: 5, TAIL: 6, FIN: 7, LEAF: 8, SPIKE: 9, BASKET: 10, STONE: 11, STICK: 12, BONE: 13, BLADE: 16 } as const
 
 /** How finely each part is built. */
 interface Detail {
@@ -65,6 +65,8 @@ export function createCritterGeometry(detail: Detail): THREE.InstancedBufferGeom
     // copper is a blade on a stick, and lumps of coal and ore look like stones of another colour
     add(blade(), Part.BLADE)
 
+    add(basket(), Part.BASKET)
+
     const tail = cone(detail)
     tail.rotateX(-Math.PI / 2) // points backwards
     add(tail, Part.TAIL)
@@ -112,6 +114,11 @@ export function stone(): THREE.BufferGeometry {
     }
     geometry.computeVertexNormals()
     return geometry
+}
+
+/** Open at the top, and wider there. */
+export function basket(): THREE.BufferGeometry {
+    return new THREE.LatheGeometry([[0, 0.02], [0.26, 0], [0.38, 0.5], [0.33, 0.5], [0.24, 0.08], [0, 0.08]].map(([x, y]) => new THREE.Vector2(x, y)), 8)
 }
 
 /** A round pot with a neck. */

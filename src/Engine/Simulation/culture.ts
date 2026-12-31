@@ -5,7 +5,7 @@ import type { Random } from './random.ts';
  * and -1 stands for one it has not got. The first ones bend an instinct, the next ones are habits no gene knows of.
  * The sign is a paint of a certain colour, by which a people know each other.
  */
-export const MEMES = ['fierceness', 'caution', 'togetherness', 'sharing', 'restraint', 'planting', 'building', 'storing', 'earthworks', 'fire', 'mining', 'industry', 'raiding', 'cleanliness', 'herding', 'sign'] as const;
+export const MEMES = ['fierceness', 'caution', 'togetherness', 'sharing', 'restraint', 'planting', 'building', 'storing', 'earthworks', 'fire', 'mining', 'industry', 'raiding', 'cleanliness', 'herding', 'trading', 'sign'] as const;
 export type MemeName = typeof MEMES[number];
 export const MEME_COUNT = MEMES.length;
 export const M = Object.fromEntries(MEMES.map((name, m) => [name, m])) as Record<MemeName, number>;
@@ -14,6 +14,7 @@ const COPY = 0.25;             // chance per look around, for the cleverest
 const INVENT = 0.0012;
 const MISTAKE = 0.025;
 const SAME_SIGN = 0.06;
+const DISLOYAL = 0.1;          // chance that somebody with a home joins another people after all
 
 /** How much a critter thinks for itself, 0 to 1. Below a certain brain there is no culture at all. */
 export const reason = (wits: number) => Math.max(0, Math.min(1, (wits - 0.08) / 0.3));
@@ -28,11 +29,13 @@ export function samePeople(a: number, b: number): boolean {
 }
 
 /** Copies one meme from a neighbour, with small mistakes. Who has its own only gives it up for that of someone better off. */
-export function copyMeme(random: Random, memes: Float32Array, from: number, to: number, mind: number, better: boolean): boolean {
+export function copyMeme(random: Random, memes: Float32Array, from: number, to: number, mind: number, better: boolean, settled = false): boolean {
     if (random.next() >= COPY * mind) return false;
     // whoever joins a people takes its sign first
     const m = memes[to * MEME_COUNT + M.sign] < 0 ? M.sign : Math.floor(random.next() * MEME_COUNT), value = memes[from * MEME_COUNT + m], own = to * MEME_COUNT + m;
     if (value < 0 || (memes[own] >= 0 && !better)) return false;
+    // a home keeps its people loyal
+    if (settled && m === M.sign && memes[own] >= 0 && random.next() >= DISLOYAL) return false;
     const copy = value + random.normal() * MISTAKE;
     // signs are colours on a wheel, the others have ends
     memes[own] = m === M.sign ? (copy + 1) % 1 : Math.min(1, Math.abs(copy));

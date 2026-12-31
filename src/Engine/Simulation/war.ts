@@ -30,6 +30,13 @@ export class Feuds {
         this.values[k] = Math.min(1, this.values[k] + amount * FEW / (FEW + this.heads[peopleOf(victim)]));
     }
 
+    /** One of the first has had something good from one of the others. */
+    soothe(one: number, other: number, amount: number): void {
+        if (one < 0 || other < 0 || samePeople(one, other)) return;
+        const k = peopleOf(one) * PEOPLES + peopleOf(other);
+        this.values[k] = Math.max(0, this.values[k] - amount);
+    }
+
     /** Time passes, and the peoples are counted. */
     fade(signs?: Iterable<number>): void {
         if (signs) {

@@ -78,6 +78,8 @@ export class Structures {
     /** Skills, one bit each, that somebody who lived here has used. Others can work them out from what is left. */
     readonly traces: Uint16Array;
     readonly pots: Uint8Array;
+    /** Spare things, 16 numbers per house, by Item. */
+    readonly shelf: Uint8Array;
     /** See Machine. */
     readonly machine: Uint8Array;
     /** Index into HOUSES. */
@@ -98,6 +100,7 @@ export class Structures {
         this.litAt = new Int32Array(capacity);
         this.traces = new Uint16Array(capacity);
         this.pots = new Uint8Array(capacity);
+        this.shelf = new Uint8Array(capacity * 16);
         this.machine = new Uint8Array(capacity);
         this.usedAt = new Int32Array(capacity);
         this.kind = new Uint8Array(capacity);
@@ -117,6 +120,7 @@ export class Structures {
         this.stone[id] = this.store[id] = this.fuel[id] = 0;
         this.litAt[id] = -EMBERS;
         this.traces[id] = this.pots[id] = 0;
+        this.shelf.fill(0, id * 16, id * 16 + 16);
         this.machine[id] = Machine.NONE;
         this.sign[id] = sign;
         this.kind[id] = kind;
@@ -200,6 +204,23 @@ export class Structures {
     }
 
     /** The nearest hut within reach: of anybody, or only of the people with this sign or left empty before a tick. -1 if there is none. */
+    /** Every house within reach, into `out`. Returns how many. */
+    around(x: number, y: number, z: number, reach: number, out: Int32Array): number {
+        const { grid } = this;
+        let n = 0;
+        const x0 = grid.coordinate(x - reach), x1 = grid.coordinate(x + reach);
+        for (let cz = grid.coordinate(z - reach); cz <= grid.coordinate(z + reach); cz++) {
+            for (let cy = grid.coordinate(y - reach); cy <= grid.coordinate(y + reach); cy++) {
+                const row = (cz * grid.dim + cy) * grid.dim, end = grid.start[row + x1 + 1];
+                for (let s = grid.start[row + x0]; s < end && n < out.length; s++) {
+                    const id = grid.items[s];
+                    if (this.uid[id] !== 0 && (this.x[id] - x) ** 2 + (this.y[id] - y) ** 2 + (this.z[id] - z) ** 2 < reach * reach) out[n++] = id;
+                }
+            }
+        }
+        return n;
+    }
+
     nearest(x: number, y: number, z: number, reach: number, sign?: number, before = 0): number {
         const { grid } = this;
         let found = -1, least = reach * reach;
