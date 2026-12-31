@@ -19,6 +19,7 @@ The aim is a full civilization that grows by itself: nobody scripts it, it can f
 4. Houses of five kinds, food stores, earthworks
 5. Fire and mining: hearths, wood and coal as stored energy, copper
 6. First industry: windmills that water the land, steam engines, smoke
+   And first wars: grudges between peoples, raids on stores, houses burnt down
 
 ## Next
 
@@ -26,7 +27,7 @@ The aim is a full civilization that grows by itself: nobody scripts it, it can f
 8. **Crafts.** Houses that are workshops: kiln, smithy, weaver. Critters that are good at one thing do that and live off the stores of the others. Pots keep food, baskets carry more than one thing, tin and copper make bronze.
 9. **Trade and roads.** Goods go from where there are many to where there are few. Feet wear paths, paths become roads, and those are faster. Boats cross the sea.
 10. **Towns.** Buildings that belong to everybody: storehouse, well, wall, meeting place. Leaders who are followed because it went well for those who did. Rules on sharing and on punishing those who cheat.
-11. **War and peace.** Borders, raids on stores, alliances between peoples with similar signs, tribute, refugees who bring their skills along.
+11. **More war and peace.** Grudges, wars and raids are there. Still missing: borders, alliances between peoples with similar signs, tribute, refugees who bring their skills along.
 12. **Writing.** Knowledge that outlives those who have it, kept in a place that can burn. Calendars, monuments, beliefs that hold many villages together.
 13. **More machines.** Iron, dams, railways, factories that make things for others, and a climate that warms until the sea rises.
 

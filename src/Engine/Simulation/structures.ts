@@ -172,6 +172,24 @@ export class Structures {
         return Math.min(1, this.stone[id] / MAX_STONE + this.finished(id) * this.qualities(id).walls);
     }
 
+    /** What a robber sees in it: food, and wood and coal at the hearth. */
+    worth(id: number): number {
+        return this.store[id] + this.fuel[id] / 2;
+    }
+
+    /** The hut of another people with most in store within reach, near ones first, or -1. */
+    richest(x: number, y: number, z: number, reach: number, sign: number, least: number): number {
+        let found = -1, best = 0;
+        for (let k = 0; k < this.count; k++) {
+            const id = this.ids[k];
+            const worth = this.worth(id);
+            if (worth < least || samePeople(sign, this.sign[id])) continue;
+            const d = Math.sqrt((this.x[id] - x) ** 2 + (this.y[id] - y) ** 2 + (this.z[id] - z) ** 2);
+            if (d < reach && worth / (d + 0.5) > best) { best = worth / (d + 0.5); found = id; }
+        }
+        return found;
+    }
+
     /** The nearest hut within reach: of anybody, or only of the people with this sign or left empty before a tick. -1 if there is none. */
     nearest(x: number, y: number, z: number, reach: number, sign?: number, before = 0): number {
         const { grid } = this;

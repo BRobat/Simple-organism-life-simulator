@@ -3,7 +3,7 @@ import Preview from './Engine/World/preview.ts'
 import { GENES, G, SAFE_LAND, SAFE_SWIM } from './Engine/Simulation/genes.ts'
 import { MEMES, M, reason } from './Engine/Simulation/culture.ts'
 import { HOUSES } from './Engine/Simulation/structures.ts'
-import { PEOPLES } from './Engine/Simulation/snapshot.ts'
+import { PEOPLES } from './Engine/Simulation/war.ts'
 import { generateName } from './Engine/Utils/name-generator.ts'
 
 const engine = new Engine(document.querySelector('canvas.webgl'))
@@ -176,7 +176,7 @@ byId('restartAction').addEventListener('click', () => {
 
 // --- Live info ---
 
-const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting', 'growing', 'dormant']
+const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting', 'growing', 'dormant', 'on a raid']
 const PLANTS = { herb: 'herb or bush', tree: 'tree', cactus: 'cactus', seaweed: 'seaweed', mushroom: 'mushroom', trap: 'meat-eating plant' }
 const TOOLS_HELD = ['nothing', 'a stone', 'a stick', 'a bone', 'coal', 'copper ore', 'a copper axe']
 const TRICKS = ['cracking armor', 'reaching high', 'clubbing', 'making fire', 'mining', 'smelting', 'windmills', 'steam engines']
@@ -263,6 +263,12 @@ const worldRows = () => {
         row('ideas copied', stats.copied),
         row('meals shared', stats.gifts),
         row('seeds planted', stats.planted),
+        title('War'),
+        ...stats.wars.slice(0, 4).map(([a, b]) => row(`${peopleName((a + 0.5) / PEOPLES)} and ${peopleName((b + 0.5) / PEOPLES)}`, 'at war')),
+        ...(stats.wars.length > 4 ? [row('more wars', stats.wars.length - 4)] : []),
+        row('fallen', stats.fallen),
+        row('raids', stats.raids),
+        row('houses razed', stats.razed),
         title('Building'),
         ...HOUSES.map((house, k) => row(HOUSE_NAMES[house], stats.houses[k])),
         row('at home', stats.atHome),

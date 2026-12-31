@@ -2,6 +2,7 @@ import { BODY_SHAPE, writeBody } from './body.ts';
 import { FIRST_MARKER, G, GENE_COUNT, ROOTED, SAFE_LAND, SAFE_SWIM, express, founderGenes, inherit, plantGenes, randomGenes } from './genes.ts';
 import type { TraitName, Traits } from './genes.ts';
 import { M, MEME_COUNT, bend, copyMeme, inventMeme, reason, samePeople } from './culture.ts';
+import { Feuds, WAR } from './war.ts';
 import type { MemeName } from './culture.ts';
 import { Grid } from './grid.ts';
 import { ALL_SKILLS, ITEMS, Item, Items, SKILLS, Skill, bitOf } from './items.ts';
@@ -186,6 +187,19 @@ const SMOKE_ROOM = 14;         // fuel that it takes to fill the air above a uni
 const SMOG_CLEARS = 0.00005;   // share per tick
 const SMOG_DIMS = 0.45;        // share of the sunlight that the thickest smog takes
 
+// War. A grudge grows with everything one people suffers from another, and fades when nothing happens.
+const BLOW = 0.004;            // per hit
+const DEATH = 0.06;
+const PREY = 0.1;              // share of that when it is only about food
+const THEFT = 0.25;
+const ALLIES = 0.25;           // strength that each friend around adds
+const RAID_RANGE = 4;
+const RAID_CHANCE = 0.06;      // per look around
+const BORDER = 0.5;            // how close the fierce let a stranger come, around their homes
+const RAID_WORTH = 8;          // energy that there has to be
+const LOOT = 0.6;              // most that one can carry, as a share of its own energy
+const TORCH = 0.7;             // chance that a raider who can make fire burns the house of an enemy
+
 /** Ticks that a kind lies around, by Item. */
 const LIFE = [0, STONE_LIFE, STICK_LIFE, BONE_LIFE, LUMP_LIFE, LUMP_LIFE, COPPER_LIFE];
 
@@ -195,7 +209,7 @@ const ATTACK_COOLDOWN = 12;
 const ALARM_TICKS = 45;
 const EFFECT_TICKS = 10;
 
-export const Activity = { REST: 0, WANDER: 1, GRAZE: 2, HUNT: 3, FEED: 4, FLEE: 5, FIGHT: 6, GROW: 7, DORMANT: 8 } as const;
+export const Activity = { REST: 0, WANDER: 1, GRAZE: 2, HUNT: 3, FEED: 4, FLEE: 5, FIGHT: 6, GROW: 7, DORMANT: 8, RAID: 9 } as const;
 export const Effect = { NONE: 0, ATTACK: 1, HURT: 2, BIRTH: 3 } as const;
 export const CAUSES = ['hunger', 'age', 'killed', 'drowned', 'driedOut', 'disease', 'burned', 'meteorite'] as const;
 const Cause = { HUNGER: 0, AGE: 1, KILLED: 2, DROWNED: 3, DRIED: 4, DISEASE: 5, BURNED: 6, METEORITE: 7 } as const;
@@ -317,6 +331,17 @@ export class Simulation {
     /** Machines put up so far, and how thick the smoke in the air is, 0 to 1. */
     invented = 0;
     smog = 0;
+    /** What peoples hold against each other. Animals killed by another people in a fight, raids that got something, houses burnt by raiders. */
+    readonly feuds = new Feuds();
+    fallen = 0;
+    raids = 0;
+    razed = 0;
+    /** The hut an animal is on its way to rob, or -1, and the energy it carries home from there. */
+    readonly raid: Int32Array;
+    private readonly raidUid: Int32Array;
+    readonly loot: Float32Array;
+    /** Friends around it. */
+    private readonly allies: Uint8Array;
     /** Water that mills bring, per patch of soil, 0 to 1. It adds to the rain. */
     readonly water: Float32Array;
     /** What everybody has picked up from others, MEME_COUNT values each, see culture.ts. */
@@ -397,6 +422,7 @@ export class Simulation {
         this.structures = new Structures(Math.ceil(HUT_DENSITY * 4 * Math.PI * settings.radius ** 2), settings.radius + this.terrain.ceiling + 0.1);
         this.usedAt = new Int32Array(n).fill(-SHOWING); this.wanted = new Int32Array(n).fill(-1);
         this.shows = new Uint8Array(n); this.mine = new Int32Array(n).fill(-1);
+        this.raid = new Int32Array(n).fill(-1); this.raidUid = new Int32Array(n); this.loot = new Float32Array(n); this.allies = new Uint8Array(n);
         this.items = new Items(Math.ceil(ITEM_DENSITY * 4 * Math.PI * settings.radius ** 2), settings.radius + this.terrain.ceiling + 0.1);
         this.ripe = f(); this.carried = new Int16Array(n); this.seeds = f(n * GENE_COUNT); this.seedGeneration = new Int32Array(n);
         this.freeCritters = Int32Array.from({ length: n }, (_, i) => n - 1 - i);
@@ -518,7 +544,8 @@ export class Simulation {
         this.shelter[i] = this.guard[i] = 0;
         this.memes.fill(-1, i * MEME_COUNT, (i + 1) * MEME_COUNT);
         this.usedAt[i] = -SHOWING;
-        this.wanted[i] = this.mine[i] = -1;
+        this.wanted[i] = this.mine[i] = this.raid[i] = -1;
+        this.loot[i] = this.allies[i] = 0;
         this.shows[i] = 0;
         this.uid[i] = this.nextUid++;
         this.growth[i] = growth;
@@ -687,8 +714,14 @@ export class Simulation {
         terrain.edits = 0;
     }
 
+    /** The signs of all animals. */
+    private *signs(): Generator<number> {
+        for (let k = 0; k < this.population; k++) if (this.traits.rooted[this.alive[k]] === 0) yield this.memes[this.alive[k] * MEME_COUNT + M.sign];
+    }
+
     /** Huts fall apart unless somebody keeps mending them, and fire takes them at once. */
     private weatherHuts(): void {
+        if (this.tick % 64 === 0) this.feuds.fade(this.signs());
         const { structures: s, terrain } = this;
         for (let k = s.count - 1 - this.tick % 64; k >= 0; k -= 64) {
             const id = s.ids[k];
@@ -999,6 +1032,13 @@ export class Simulation {
         const inside = s.qualities(home).inside;
         if (d < inside) {
             s.usedAt[home] = this.tick;
+            if (this.loot[i] > 0) {
+                // the store first, and what does not fit is for the hero
+                const kept = Math.min(this.loot[i], Math.max(0, s.room(home) - s.store[home]));
+                s.store[home] += kept;
+                energy[i] = Math.min(t.maxEnergy[i], energy[i] + this.loot[i] - kept);
+                this.loot[i] = 0;
+            }
             this.shelter[i] = s.comfort(home);
             this.guard[i] = s.guard(home);
             this.tendFire(i, home, dark || smelts || (hunger > 0.55 && s.store[home] > 0));
@@ -1020,8 +1060,50 @@ export class Simulation {
                 energy[i] += meal + cooked;
             }
         }
-        const wants = delivers || (kind === Item.COPPER && s.machine[home] === Machine.NONE && s.finished(home) >= 1 && this.habit(i, 'industry') > 0) || (dark && hunger < 0.8) || this.sick[i] > 0 || (hunger > 0.5 && s.store[home] > 4);
+        const wants = delivers || this.loot[i] > 0 || (kind === Item.COPPER && s.machine[home] === Machine.NONE && s.finished(home) >= 1 && this.habit(i, 'industry') > 0) || (dark && hunger < 0.8) || this.sick[i] > 0 || (hunger > 0.5 && s.store[home] > 4);
         return wants && d > inside * 0.6 ? home : -1;
+    }
+
+    /** Goes and robs the store of another people. Returns the hut it is on its way to, or -1. */
+    private plunder(i: number, hunger: number, party: number): number {
+        const { structures: s, random, feuds } = this, habit = this.habit(i, 'raiding'), sign = this.memes[i * MEME_COUNT + M.sign];
+        if (habit < 0.2 || this.loot[i] > 0 || hunger > 0.75) return this.raid[i] = -1;
+        const px = this.x[i], py = this.y[i], pz = this.z[i];
+        let goal = this.raid[i];
+        if (goal >= 0 && (s.uid[goal] !== this.raidUid[i] || s.worth(goal) < RAID_WORTH / 2 || samePeople(sign, s.sign[goal]) || random.next() < 0.01)) goal = -1;
+        if (goal < 0) {
+            // nobody goes alone when the others do not feel like it, but one who leaves takes friends along
+            if (party >= 0 && random.next() < habit) goal = this.raid[party];
+            else if (this.allies[i] > 1 && random.next() < RAID_CHANCE * habit) goal = s.richest(px, py, pz, RAID_RANGE, sign, RAID_WORTH);
+            if (goal >= 0 && samePeople(sign, s.sign[goal])) goal = -1;
+            this.raid[i] = goal;
+            if (goal < 0) return -1;
+            this.raidUid[i] = s.uid[goal];
+        }
+        const d = Math.sqrt((s.x[goal] - px) ** 2 + (s.y[goal] - py) ** 2 + (s.z[goal] - pz) ** 2);
+        if (d > RAID_RANGE * 1.5) return this.raid[i] = -1;
+        if (d > s.qualities(goal).inside) return goal;
+        const taken = Math.min(s.store[goal], LOOT * this.traits.maxEnergy[i]);
+        s.store[goal] -= taken;
+        this.loot[i] = taken;
+        if (taken < RAID_WORTH / 2 && this.traits.grasp[i] > 0 && this.holding[i] !== Item.COPPER) {
+            // no food, so whatever burns
+            const kind = s.fuel[goal] >= COAL_FUEL ? Item.COAL : s.fuel[goal] >= STICK_FUEL ? Item.STICK : 0;
+            if (kind > 0) {
+                if (this.holding[i] > 0) this.drop(this.holding[i], i, LIFE[this.holding[i]]);
+                this.holding[i] = kind;
+                s.fuel[goal] -= kind === Item.COAL ? COAL_FUEL : STICK_FUEL;
+            }
+        }
+        this.raids++;
+        feuds.stir(s.sign[goal], sign, THEFT);
+        if (this.knows[i] & Skill.FIRE && s.qualities(goal).burns && feuds.between(sign, s.sign[goal]) >= WAR
+            && random.next() < TORCH * this.temper(i, G.aggression, 'fierceness') * (1 - s.stone[goal] / MAX_STONE)) {
+            this.razed++;
+            feuds.stir(s.sign[goal], sign, 2 * THEFT);
+            this.collapse(s.ids.indexOf(goal));
+        }
+        return this.raid[i] = -1;
     }
 
     /** Lights the hearth, or keeps the fire going, and enjoys the warmth. */
@@ -1174,6 +1256,11 @@ export class Simulation {
     }
 
     /** True while the critter's target still exists. */
+    /** Whether it can follow somebody into the water, or out of it. */
+    private canReach(i: number, j: number): boolean {
+        return this.inWater[j] ? this.traits.swim[i] >= SAFE_SWIM : this.traits.swim[i] <= SAFE_LAND;
+    }
+
     private hasTarget(i: number): boolean {
         const t = this.target[i];
         return t >= 0 && this.uid[t] === this.targetUid[i];
@@ -1216,6 +1303,10 @@ export class Simulation {
         let shade = 0;
         let crowd = 0, exposure = 0;
         let best = -1, bestScore = 0;
+        // who fights for its people is not after meat
+        let foe = false, allies = 0, party = -1;
+        const nest = this.homeOf(i), atHome = nest >= 0 && (this.structures.x[nest] - px) ** 2 + (this.structures.y[nest] - py) ** 2 + (this.structures.z[nest] - pz) ** 2 < 1;
+        const numbers = 1 + ALLIES * Math.min(8, this.allies[i]);
         let mate = -1, mateSq = 0.4 * 0.4;
         let budget = MAX_NEIGHBOURS;
         // only who has hands has any use for it
@@ -1244,7 +1335,7 @@ export class Simulation {
 
                     if (j >= n) {
                         const score = myMeat * (0.3 + hunger) * Math.min(1.5, meat[j - n] / 25) / (d + 0.3);
-                        if (score > bestScore && myMeat > 0.08 && hunger > 0.05) { bestScore = score; best = j; }
+                        if (score > bestScore && myMeat > 0.08 && hunger > 0.05) { bestScore = score; best = j; foe = false; }
                         continue;
                     }
 
@@ -1267,6 +1358,34 @@ export class Simulation {
                     const dr = genes[gj + G.red] - red, dg = genes[gj + G.green] - green, db = genes[gj + G.blue] - blue;
                     const related = dr * dr + dg * dg + db * db < KIN_DISTANCE_SQ;
                     const friendly = samePeople(sign, memes[j * MEME_COUNT + M.sign]);
+                    if (friendly) {
+                        allies++;
+                        if (this.raid[j] >= 0) party = j;
+                        // friends in a fight get help
+                        const enemy = this.target[j];
+                        if (this.activity[j] === Activity.FIGHT && enemy >= 0 && enemy < n && this.hasTarget(j) && t.rooted[enemy] === 0 && hunger < 0.8
+                            && !samePeople(sign, memes[enemy * MEME_COUNT + M.sign]) && this.canReach(i, enemy)) {
+                            const score = mind * (0.3 + aggression) * social / (d + 0.4);
+                            if (score > bestScore) { bestScore = score; best = enemy; foe = true; }
+                        }
+                    }
+                    // robbers are nobody's guests, even without an old grudge, and the fierce want nobody around their home who is neither family nor friend
+                    const stranger = !friendly && mind > 0 && sign >= 0 && memes[j * MEME_COUNT + M.sign] >= 0;
+                    const hate = !stranger ? 0 : Math.max(this.feuds.between(sign, memes[j * MEME_COUNT + M.sign]),
+                        this.activity[j] === Activity.RAID ? 0.6 : atHome && !related && d < BORDER ? 0.7 * aggression : 0);
+                    const hostile = hate >= WAR;
+                    if (hostile) {
+                        const ours = myMenace * numbers, theirs = this.strength[j] * (1 + ALLIES * Math.min(8, this.allies[j])), chance = ours / (ours + theirs + 1e-3);
+                        if (hunger < 0.8 && this.canReach(i, j)) {
+                            const score = 1.5 * hate * mind * (0.2 + aggression) * chance * chance / (d + 0.3);
+                            if (score > 0.08 && score > bestScore) { bestScore = score; best = j; foe = true; }
+                        }
+                        if (chance < 0.4) {
+                            const w = hate * (0.4 - chance) * (1 - d / vision * 0.5);
+                            fleeX -= dx / d * w; fleeY -= dy / d * w; fleeZ -= dz / d * w;
+                            danger += w;
+                        }
+                    }
                     if (generous > 0 && (related || friendly) && d < contact + 0.2 && energy[j] / t.maxEnergy[j] < need) {
                         need = energy[j] / t.maxEnergy[j];
                         friend = j;
@@ -1275,7 +1394,7 @@ export class Simulation {
                         crowd++;
                         if (this.sick[j] > 0) exposure += related ? 1 : STRANGER_CONTAGION;
                     }
-                    if (related) {
+                    if (related && !hostile) {
                         kin++;
                         kinX += dx; kinY += dy; kinZ += dz;
                         if (dSq < mateSq && growth[j] >= 0.95) { mateSq = dSq; mate = j; }
@@ -1290,7 +1409,7 @@ export class Simulation {
                             const prey = this.target[j];
                             if (prey >= 0 && prey < n && myMeat > 0.2 && this.hasTarget(j) && hunger > 0.2) {
                                 const score = myMeat * social * 0.8 / (d + 0.4);
-                                if (score > bestScore) { bestScore = score; best = prey; }
+                                if (score > bestScore) { bestScore = score; best = prey; foe = false; }
                             }
                         }
                         continue;
@@ -1305,7 +1424,7 @@ export class Simulation {
                     }
 
                     // do not chase what cannot be followed
-                    if (this.inWater[j] ? mySwim < SAFE_SWIM : mySwim > SAFE_LAND) continue;
+                    if (!this.canReach(i, j)) continue;
                     let drive = myMeat * hunger * 1.3 * (0.4 + aggression);
                     // the aggressive also clear rivals off their patch, for no direct gain
                     if (aggression > 0.6 && d < 0.4) drive += (aggression - 0.6) * 0.5;
@@ -1314,7 +1433,7 @@ export class Simulation {
                     if (drive > 0.05) {
                         // herds are harder to attack
                         const score = drive * odds * odds * (0.4 + growth[j] * t.mass[j]) / ((d + 0.3) * (1 + 0.12 * this.kin[j]));
-                        if (score > bestScore) { bestScore = score; best = j; }
+                        if (score > bestScore) { bestScore = score; best = j; foe = false; }
                     }
                 }
             }
@@ -1336,6 +1455,7 @@ export class Simulation {
         }
 
         this.kin[i] = kin;
+        this.allies[i] = Math.min(255, allies);
         this.shade[i] = shade;
         this.mate[i] = mate;
         if (healthy && crowd > 0) {
@@ -1369,7 +1489,7 @@ export class Simulation {
             const d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-4;
             wx = dx / d * 2; wy = dy / d * 2; wz = dz / d * 2;
             const reached = d < size + (j < n ? t.radius[j] * growth[j] : 0) + 0.03;
-            activity = j >= n ? Activity.FEED : fighting || myMeat < 0.15 ? Activity.FIGHT : Activity.HUNT;
+            activity = j >= n ? Activity.FEED : fighting || foe || myMeat < 0.15 ? Activity.FIGHT : Activity.HUNT;
             throttle = reached ? 0 : j >= n ? 0.7 : 1;
         } else {
             // plants do not run away, so there is no need to look for another one before this one is gone
@@ -1434,8 +1554,14 @@ export class Simulation {
         if (this.holding[i] === Item.STICK && this.disasters.heat[this.cell[i]] > 0.02 && (this.knows[i] & Skill.FIRE) === 0 && random.next() < LAVA_SHOWS * t.wits[i]) this.discover(i, Skill.FIRE);
         if (sign >= 0 && activity !== Activity.FLEE && activity !== Activity.FIGHT && activity !== Activity.HUNT) {
             const calm = activity === Activity.WANDER || activity === Activity.REST;
-            const home = this.homeLife(i, hunger, this.light(px, pz, r) === 0);
-            if (home >= 0 && (calm || hunger < 0.4 || (this.structures.store[home] > 4 && hunger > 0.5) || (hunger < 0.8 && this.light(px, pz, r) === 0))) {
+            const robs = calm || activity === Activity.GRAZE ? this.plunder(i, hunger, party) : -1;
+            const home = robs >= 0 ? -1 : this.homeLife(i, hunger, this.light(px, pz, r) === 0);
+            if (robs >= 0) {
+                const { structures: s } = this, dx = s.x[robs] - px, dy = s.y[robs] - py, dz = s.z[robs] - pz, d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-4;
+                wx += dx / d * 4; wy += dy / d * 4; wz += dz / d * 4;
+                throttle = 0.9;
+                activity = Activity.RAID;
+            } else if (home >= 0 && (calm || hunger < 0.4 || (this.structures.store[home] > 4 && hunger > 0.5) || (hunger < 0.8 && this.light(px, pz, r) === 0))) {
                 const { structures: s } = this, dx = s.x[home] - px, dy = s.y[home] - py, dz = s.z[home] - pz;
                 const d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-4;
                 wx += dx / d * 3; wy += dy / d * 3; wz += dz / d * 3;
@@ -1446,7 +1572,7 @@ export class Simulation {
                 activity = Activity.REST;
                 throttle = 0;
             }
-            else if (home < 0 && (calm || activity === Activity.GRAZE) && hunger < 0.5 && this.keepHome(i) >= 0) {
+            else if (robs < 0 && home < 0 && (calm || activity === Activity.GRAZE) && hunger < 0.5 && this.keepHome(i) >= 0) {
                 const goal = this.digOre(i, this.keepHome(i));
                 if (goal >= 0) {
                     const o = this.patchCell[goal] * 3, d = terrain.cellDirections;
@@ -1694,6 +1820,13 @@ export class Simulation {
         const damage = t.damage[i] * force * this.growth[i] * (1 - this.armorAgainst(i, j)) * (1 - 0.6 * this.guard[j]) / (1 + 0.1 * social * Math.min(8, this.kin[j]));
         this.hp[j] -= damage;
         this.alarm[j] = ALARM_TICKS;
+        const mine = this.memes[i * MEME_COUNT + M.sign], theirs = this.memes[j * MEME_COUNT + M.sign];
+        if (mine >= 0 && theirs >= 0 && !samePeople(mine, theirs)) {
+            // to be eaten is bad luck, to be killed is a reason
+            const fight = this.activity[i] === Activity.FIGHT, dead = this.hp[j] <= 0;
+            this.feuds.stir(theirs, mine, (dead ? DEATH : BLOW) * (fight ? 1 : PREY));
+            if (dead && fight) this.fallen++;
+        }
         // hit back if brave or strong enough, otherwise run
         const courage = this.temper(j, G.aggression, 'fierceness') + 0.5 - this.temper(j, G.fear, 'caution');
         if (this.menace(j) * courage > this.menace(i) * 0.5) this.setTarget(j, i);

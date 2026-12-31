@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulatio
 import { M, MEME_COUNT, bend, samePeople } from '../src/Engine/Simulation/culture.ts';
 import { HOUSES, Machine, MAX_FUEL, MAX_WOOD, QUALITIES, houseFor } from '../src/Engine/Simulation/structures.ts';
 import { ALL_SKILLS, Item, Skill, bitOf } from '../src/Engine/Simulation/items.ts';
+import { Feuds, PEOPLES, WAR } from '../src/Engine/Simulation/war.ts';
 import { Random } from '../src/Engine/Simulation/random.ts';
 import { PLANT_STRIDE } from '../src/Engine/Simulation/body.ts';
 import type { SimulationSettings } from '../src/Engine/Simulation/simulation.ts';
@@ -915,4 +916,93 @@ test('smoke takes light from everybody', () => {
     assert.ok(inside.sky(i) < 0.6);
     run(s, 3000);
     assert.ok(s.smog < 0.9, 'it clears');
+});
+
+test('peoples remember who hurt them, and forget again', () => {
+    const feuds = new Feuds();
+    feuds.stir(0.1, 0.6, 0.5);
+    assert.ok(feuds.between(0.1, 0.6) >= WAR);
+    assert.equal(feuds.between(0.6, 0.1), 0);
+    // nobody hates their own, nor those without a sign
+    feuds.stir(0.1, 0.12, 1);
+    assert.equal(feuds.between(0.1, 0.12), 0);
+    assert.equal(feuds.between(0.1, -1), 0);
+    const heads = new Array(PEOPLES).fill(0);
+    assert.deepEqual(feuds.wars(heads), []);
+    heads.fill(5);
+    assert.deepEqual(feuds.wars(heads), [[1, 7]]);
+    for (let k = 0; k < 100; k++) feuds.fade();
+    assert.deepEqual(feuds.wars(heads), []);
+});
+
+/** Two peoples of plant eaters next to each other, with a hut each. The first are the raiders. */
+const neighbours = (customs: Record<string, number>, skills = 0) => {
+    const s = new Simulation(settings({ seed: 4, organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s), length = Math.hypot(...at);
+    const genes = genome({ brain: 0.9, diet: 0.1, armor: 0.2, swimming: 0, photosynthesis: 0, fertility: 0, aggression: 0.2, fear: 0.3 });
+    const huts = [0.2, 0.7].map((sign, side) => {
+        const place = at.map((v, k) => v / length * s.terrain.radius + (k === 0 ? side * 0.9 : 0)) as [number, number, number];
+        const memes = new Float32Array(MEME_COUNT).fill(-1);
+        memes[M.sign] = sign;
+        // no family either
+        genes[G.red] = side;
+        if (side === 0) for (const [name, value] of Object.entries(customs)) memes[M[name as keyof typeof M]] = value;
+        const before = s.population;
+        s.release('design', place, 0.3, 8, 0, genes, memes);
+        const i = s.alive[before], hut = s.structures.found(s.x[i], s.y[i], s.z[i], 0.1, sign, 0, 0);
+        s.structures.wood[hut] = MAX_WOOD;
+        for (let k = before; k < s.population; k++) { s.knows[s.alive[k]] = skills; s.age[s.alive[k]] = 0; }
+        return hut;
+    });
+    const live = (ticks: number, done = () => false) => {
+        for (let t = 0; t < ticks && !done(); t++) {
+            // nobody goes hungry, so whatever they do is not about food, and nobody rich enough to have young
+            for (const i of s.alive.subarray(0, s.population)) s.energy[i] = 0.7 * s.traits.maxEnergy[i];
+            s.step();
+        }
+    };
+    return { s, huts, live };
+};
+
+test('two peoples live in peace until there is a reason, and then fight', () => {
+    const peace = neighbours({}), war = neighbours({});
+    peace.live(900);
+    assert.equal(peace.s.fallen, 0);
+    // the fierce think that strangers at their door are reason enough
+    const border = neighbours({ fierceness: 1 });
+    border.live(900);
+    assert.ok(border.s.fallen > 0);
+    war.s.feuds.values.fill(1);
+    war.live(900);
+    assert.ok(war.s.fallen > 0, 'nobody fell');
+    assert.ok(war.s.fallen > 0.8 * war.s.deaths[2]);
+});
+
+test('raiders carry home what others have in store, and are hated for it', () => {
+    const { s, huts: [ours, theirs], live } = neighbours({ raiding: 1 });
+    s.structures.store[theirs] = 80;
+    live(3000, () => s.structures.store[ours] > 0);
+    assert.ok(s.raids > 0 && s.structures.store[ours] > 0, `${s.raids} raids`);
+    assert.ok(s.structures.store[theirs] < 80);
+    assert.ok(s.feuds.between(0.7, 0.2) > 0);
+    assert.equal(s.razed, 0, 'nobody burns the house of those they have nothing against');
+});
+
+test('raiders without food to find take the fuel, and burn the houses of their enemies', () => {
+    const { s, huts: [, theirs] } = neighbours({ raiding: 1, fierceness: 1 }, Skill.FIRE), inside = s as unknown as { plunder(i: number, hunger: number, party: number): number, raidUid: Int32Array };
+    const i = s.alive[0], { structures: huts } = s, uid = huts.uid[theirs];
+    s.traits.grasp[i] = 1;
+    const visit = () => {
+        s.x[i] = huts.x[theirs]; s.y[i] = huts.y[theirs]; s.z[i] = huts.z[theirs];
+        s.raid[i] = theirs; inside.raidUid[i] = uid; s.loot[i] = s.holding[i] = 0;
+        inside.plunder(i, 0.3, -1);
+    };
+    huts.fuel[theirs] = 80;
+    for (let t = 0; t < 5 && s.raids === 0; t++) visit();
+    assert.equal(s.holding[i], Item.COAL);
+    assert.equal(huts.fuel[theirs], 50);
+    assert.equal(s.razed, 0, 'no war yet');
+    s.feuds.values.fill(1);
+    for (let t = 0; t < 50 && s.razed === 0; t++) { huts.store[theirs] = 40; visit(); }
+    assert.equal(s.razed, 1);
+    assert.equal(huts.uid[theirs], 0);
 });

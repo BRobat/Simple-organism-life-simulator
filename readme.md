@@ -103,6 +103,13 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - An engine needs 40 fuel to start. It digs coal for itself and ore for copper within reach (`Simulation.work`), so it grows rich and then runs dry.
 - Everything that burns adds to `smog`, more on small planets. It clears slowly, and at its thickest takes 45% of the sunlight.
 
+### War
+
+- Every people keeps a grudge against every other (`Feuds` in `war.ts`), told apart by the colour of their signs. Blows, deaths and robberies add to it, also when a hunter only wanted to eat, and half of it is forgotten in two and a half minutes.
+- From 0.3 on it is war: they attack each other on sight, also when they are related. How keen they are depends on aggression, `fierceness` and wits. Friends around count for both sides, help whoever is fighting, and those who are outnumbered run.
+- `raiding` makes them walk up to 4 units to the store of another people, in groups. They carry home food, at most 60% of what fits into them, or wood and coal from the hearth when there is none. Who can make fire and hates the owners may burn the house, less so when it has stones around it.
+- Robbers are attacked by everybody they pass, with or without a grudge. The fierce also attack those who come close to their homes and are neither family nor of their people, which is how many wars start.
+
 ### Trade-offs
 
 - `speed`, `swimming`, `climbing`, `attack`, `armor`, `vision` and `photosynthesis` share one body budget.

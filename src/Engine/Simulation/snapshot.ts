@@ -1,4 +1,5 @@
 import { M, MEMES, MEME_COUNT } from './culture.ts';
+import { PEOPLES } from './war.ts';
 import { Item, SKILLS } from './items.ts';
 import { HOUSES } from './structures.ts';
 import type { House } from './structures.ts';
@@ -14,9 +15,6 @@ export const STRIDE = 32;
 
 /** Bits of the state float. */
 export const StateBit = { WATER: 1, CORPSE: 2, SELECTED: 4, ASLEEP: 8, SICK: 16, EFFECT: 32 } as const;
-
-/** Peoples are counted by the colour of their sign, in this many colours. */
-export const PEOPLES = 12;
 
 export interface Stats {
     tick: number;
@@ -48,6 +46,11 @@ export interface Stats {
     customs: number[];
     carriers: number[];
     ideas: number;
+    /** Pairs of peoples at war, animals killed by another people, raids that got something, and houses burnt by raiders. */
+    wars: [number, number][];
+    fallen: number;
+    raids: number;
+    razed: number;
     /** Huts that stand, animals at home in one right now, energy in all stores, and earth moved so far. */
     huts: number;
     /** The same by kind, see HOUSES. */
@@ -248,6 +251,7 @@ export class SnapshotWriter {
                 plantBirths: s.plantBirths, plantDeaths: s.plantDeaths, plantsEaten: s.plantsEaten, tookRoot: s.tookRoot, pulledUp: s.pulledUp,
                 trees: plants.tree, cacti: plants.cactus, seaweeds: plants.seaweed, mushrooms: plants.mushroom, traps: plants.trap,
                 peoples, customs: customs.map((sum, m) => carriers[m] ? sum / carriers[m] : 0), carriers,
+                wars: s.feuds.wars(peoples), fallen: s.fallen, raids: s.raids, razed: s.razed,
                 huts: s.structures.count, houses, atHome, inStore, earth: s.earth,
                 ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted,
                 holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: Array.from(s.items.counts.subarray(1)),
