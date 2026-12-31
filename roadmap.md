@@ -1,6 +1,37 @@
-# Left for later
+# The way to a civilization
 
-Ideas that were agreed on but put off, so they don't get lost.
+The aim is a full civilization that grows by itself: nobody scripts it, it can fail, and every planet gets another one.
 
-- **Materials in the ground.** Copper and other ores that critters dig up and turn into better tools.
-- **Saved designs.** The builder keeps critters made earlier. Now they are gone when the page reloads.
+## Rules for every step
+
+- **It has to pay.** Whatever is new costs energy and gives something back in some places and not in others. If everyone or nobody ends up doing it, the balance is wrong.
+- **Bodies come from genes, ways of life from memes, skills from watching.** No critter is born knowing anything.
+- **Energy is never made up.** It comes from the sun, and is stored in bodies, food, wood and coal.
+- **It can be lost.** Skills die with those who know them, houses fall apart, mines run out.
+- **It can be seen**, on the planet and in the panels, and tried out in the builder.
+- **20,000 critters still run smoothly.** Measure before and after.
+
+## Done
+
+1. Plants that are critters, soil, water, litter
+2. Tools: stones, sticks, bones
+3. Culture: memes, signs, peoples
+4. Houses of five kinds, food stores, earthworks
+5. Fire and mining: hearths, wood and coal as stored energy, copper
+
+## Next
+
+6. **Farming and herding.** Fields around houses, sown with the seeds of the best plants, watered and manured. Plants bred that way change, and so do animals kept for meat. Fire clears the land.
+7. **Crafts.** Houses that are workshops: kiln, smithy, weaver. Critters that are good at one thing do that and live off the stores of the others. Pots keep food, baskets carry more than one thing, tin and copper make bronze.
+8. **Trade and roads.** Goods go from where there are many to where there are few. Feet wear paths, paths become roads, and those are faster. Boats cross the sea.
+9. **Towns.** Buildings that belong to everybody: storehouse, well, wall, meeting place. Leaders who are followed because it went well for those who did. Rules on sharing and on punishing those who cheat.
+10. **War and peace.** Borders, raids on stores, alliances between peoples with similar signs, tribute, refugees who bring their skills along.
+11. **Writing.** Knowledge that outlives those who have it, kept in a place that can burn. Calendars, monuments, beliefs that hold many villages together.
+12. **Machines.** Windmills and watermills, irrigation, dams, iron, and in the end steam from coal, with smoke that changes the climate.
+
+## Along the way
+
+- **History.** A timeline of what happened: first fire, first copper, villages founded and lost, wars. Needed from step 9 at the latest.
+- **Saved planets and saved designs.** Now both are gone when the page reloads.
+- **Meat eaters.** They nearly die out on some planets, mostly small ones. They should stay a danger that villages have to deal with.
+- **Balance over hours.** So far only tested for about half an hour at a time.

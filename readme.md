@@ -35,7 +35,7 @@ The page only draws the snapshots it receives.
 | `disasters.ts` | volcanoes and meteorites: they change the heightmap, burn and spread ash |
 | `culture.ts` | memes: habits that are copied from others |
 | `structures.ts` | the huts critters build |
-| `items.ts` | stones, sticks and bones on the ground |
+| `items.ts` | stones, sticks, bones, coal, ore and copper on the ground, and the skills |
 | `grid.ts` | neighbour search |
 | `snapshot.ts` | packs the state for the GPU, picking, info about one critter |
 | `worker.ts`, `protocol.ts` | the loop, and the messages between worker and page |
@@ -88,6 +88,13 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - A hut belongs to the people of whoever started it. They sleep there at night, heal faster and are harder to kill. `storing` puts spare energy in, and the hungry take it out.
 - The kind of house follows from the strongest memes of whoever starts it (`houseFor`): tent, fort (protects without stones, small store), longhouse (more room and comfort), granary (large store that keeps) or earth house (lasts, does not burn).
 - `earthworks` moves the ground, a few vertices at a time (`Terrain.dig`): walkers level it around home and fill up shallow water, swimmers dig the shore away. It costs energy.
+
+### Fire and mining
+
+- Fire, mining and smelting are skills, like the use of a stone: found out by chance, seen from others or told by them, and lost with those who know them. The memes `fire` and `mining` say how much somebody cares to do it.
+- A hearth stores energy (`fuel`): 6 for a stick, 30 for coal. It burns while somebody is at home in the dark, cooks or smelts. Warmth halves what sleeping costs, cooking adds to a meal what it takes from the fuel, smoke keeps food, and animals are afraid of it. Sparks can burn a house down unless there are stones around it.
+- Coal lies in clusters under the lowlands and copper under the hills (`layVeins`), a few pieces per patch, and shows as black and green ground. Volcanoes bring new ore. Mining digs pits.
+- Ore and 12 fuel make a copper axe. It works as a stone and as a bone, 1.3 times as well and 8 times as long, and can be picked up by others.
 
 ### Trade-offs
 

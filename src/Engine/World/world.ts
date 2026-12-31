@@ -84,7 +84,7 @@ export default class World {
             this.plants = new Plants(this.scene, message.plants, message.terrain.radius)
             this.effects = new DisasterEffects(this.scene, this.planet.map)
         } else if (message.type === 'ground') {
-            this.planet?.setGround(message.soil, message.moisture, message.heat)
+            this.planet?.setGround(message.soil, message.moisture, message.heat, message.veins)
         } else if (message.type === 'items') {
             this.items ??= new GroundItems(this.scene, message.room)
             this.items.set(message.items)
@@ -167,6 +167,7 @@ export default class World {
         this.sun.update(this.sunDirection)
         this.planet?.update(this.sunDirection, this.disasters)
         this.effects?.update(performance.now() / 1000, Math.min(0.1, delta / 1000), this.disasters)
+        this.huts?.update(performance.now() / 1000)
         this.critters?.update(this.sunDirection, camera.position)
         this.plants?.update(this.sunDirection, camera.position)
     }

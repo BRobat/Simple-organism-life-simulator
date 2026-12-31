@@ -25,13 +25,17 @@ const FRAMES: Record<House, Pole[]> = {
     earthHouse: [[-0.07, 0, 0.23, 0, 0, 0.45], [0.07, 0, 0.23, 0, 0, 0.45], ...around(0.18, -0.7, 0.72).slice(0, 4)],
 }
 
-/** The huts critters build: poles leaning together with leaves over them, a ring of stones and the food in store. */
+/** The huts critters build: poles leaning together with leaves over them, a ring of stones, the food in store and a hearth. */
 export default class Huts {
     private poles: THREE.InstancedMesh
     /** Walls and roofs, by kind of house. */
     private covers: THREE.InstancedMesh[]
     private stones: THREE.InstancedMesh
     private food: THREE.InstancedMesh
+    private logs: THREE.InstancedMesh
+    private flames: THREE.InstancedMesh
+    private glow: THREE.InstancedMesh
+    private time = { value: 0 }
 
     constructor(scene: THREE.Scene, room: number) {
         const mesh = (geometry: THREE.BufferGeometry, color: string, count: number, vertexColors = false) => {
@@ -47,13 +51,53 @@ export default class Huts {
         this.covers = HOUSES.map((house) => mesh(cover(house), '#ffffff', room, true))
         this.stones = mesh(stone().scale(0.13, 0.13, 0.13), '#8d8b88', room * MAX_STONE)
         this.food = mesh(new THREE.IcosahedronGeometry(0.045, 1), '#b8443a', room)
+        this.logs = mesh(hearth(), '#ffffff', room, true)
+        this.flames = mesh(flame(), '#ffffff', room)
+        this.glow = mesh(new THREE.CircleGeometry(0.55, 16).rotateX(-Math.PI / 2).translate(0, 0.03, 0), '#ffffff', room)
+        this.flames.material = this.burning(false)
+        this.glow.material = this.burning(true)
+        this.flames.castShadow = this.glow.castShadow = false
+    }
+
+    /** Fire gives its own light, and flickers. The glow is what it throws on the ground around. */
+    private burning(glow: boolean): THREE.Material {
+        return new THREE.ShaderMaterial({
+            uniforms: { uTime: this.time },
+            transparent: glow, depthWrite: !glow, blending: glow ? THREE.AdditiveBlending : THREE.NormalBlending,
+            polygonOffset: glow, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+            vertexShader: `
+                uniform float uTime;
+                varying vec3 vLocal;
+                varying float vFlicker;
+                void main() {
+                    vLocal = position;
+                    float own = dot(instanceMatrix[3].xyz, vec3(13.0, 7.0, 9.0));
+                    vFlicker = 0.85 + 0.15 * sin(uTime * 11.0 + own) * sin(uTime * 7.3 + own * 2.0);
+                    vec3 p = position;
+                    ${glow ? '' : 'p.y *= vFlicker + 0.25 * sin(uTime * 9.0 + own + p.x * 40.0);\n p.x += p.y * 0.25 * sin(uTime * 6.0 + own);'}
+                    gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(p, 1.0);
+                }`,
+            fragmentShader: `
+                varying vec3 vLocal;
+                varying float vFlicker;
+                void main() {
+                    ${glow
+                        ? 'float near = max(0.0, 1.0 - length(vLocal.xz) / 0.55);\n gl_FragColor = vec4(vec3(1.0, 0.42, 0.1) * near * near * 0.7 * vFlicker, 1.0);'
+                        : 'gl_FragColor = vec4(mix(vec3(1.0, 0.8, 0.25), vec3(0.95, 0.25, 0.04), smoothstep(0.02, 0.15, vLocal.y)), 1.0);'}
+                }`,
+        })
+    }
+
+    /** Called once per frame, with the time in seconds. */
+    update(time: number): void {
+        this.time.value = time
     }
 
     set(structures: Float32Array): void {
         const up = new THREE.Vector3(), y = new THREE.Vector3(0, 1, 0), base = new THREE.Matrix4(), part = new THREE.Matrix4()
         const place = new THREE.Vector3(), turn = new THREE.Quaternion(), spin = new THREE.Quaternion(), size = new THREE.Vector3(1, 1, 1)
         const offset = new THREE.Vector3(), euler = new THREE.Euler()
-        let poles = 0, stones = 0, food = 0
+        let poles = 0, stones = 0, food = 0, hearths = 0, fires = 0
         const covers = HOUSES.map(() => 0)
         const put = (mesh: THREE.InstancedMesh, k: number, at: THREE.Vector3, rotation: THREE.Euler, scale: number) =>
             mesh.setMatrixAt(k, part.compose(at, turn.setFromEuler(rotation), size.setScalar(scale)).premultiply(base))
@@ -77,9 +121,18 @@ export default class Huts {
                 const angle = (k + 0.5) / MAX_STONE * Math.PI * 2
                 put(this.stones, stones++, offset.set(Math.sin(angle) * (house === 'longhouse' ? 0.3 : ring), -0.01, Math.cos(angle) * ring), euler.set(0, k * 2.4, 0), 0.85 + 0.3 * (k * 0.618 % 1))
             }
+            const fuel = structures[o + 8]
+            if (fuel > 0.02) {
+                offset.set(-0.1, 0, ring + 0.17)
+                put(this.logs, hearths++, offset, euler.set(0, 0, 0), 0.8 + 0.4 * (fuel % 1))
+                if (fuel >= 1) {
+                    put(this.flames, fires, offset, euler, 0.8 + 0.5 * (fuel % 1))
+                    put(this.glow, fires++, offset, euler, 1)
+                }
+            }
             if (full > 0.03) put(this.food, food++, offset.set(0.13, 0.03, ring), euler.set(0, 0, 0), 0.5 + full)
         }
-        for (const [mesh, count] of [[this.poles, poles], ...this.covers.map((mesh, k) => [mesh, covers[k]] as const), [this.stones, stones], [this.food, food]] as const) {
+        for (const [mesh, count] of [[this.poles, poles], ...this.covers.map((mesh, k) => [mesh, covers[k]] as const), [this.stones, stones], [this.food, food], [this.logs, hearths], [this.flames, fires], [this.glow, fires]] as const) {
             mesh.count = count
             mesh.instanceMatrix.clearUpdateRanges()
             mesh.instanceMatrix.addUpdateRange(0, count * 16)
@@ -88,7 +141,7 @@ export default class Huts {
     }
 
     dispose(): void {
-        for (const mesh of [this.poles, ...this.covers, this.stones, this.food]) {
+        for (const mesh of [this.poles, ...this.covers, this.stones, this.food, this.logs, this.flames, this.glow]) {
             mesh.removeFromParent()
             mesh.geometry.dispose()
             ;(mesh.material as THREE.Material).dispose()
@@ -134,6 +187,22 @@ function cover(house: House): THREE.BufferGeometry {
         paint(new THREE.CylinderGeometry(0.09, 0.09, 0.12, 8, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2).scale(1, 1.5, 1).translate(0, 0, 0.21), '#6b4c2e'),
         paint(new THREE.CircleGeometry(0.07, 8, 0, Math.PI).scale(1, 1.5, 1).translate(0, 0, 0.275), dark),
     ])
+}
+
+/** Stones in a ring, and wood in the middle. */
+function hearth(): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = []
+    for (let k = 0; k < 6; k++) {
+        const angle = k / 6 * Math.PI * 2
+        parts.push(paint(new THREE.IcosahedronGeometry(0.022, 0).translate(Math.sin(angle) * 0.075, 0.01, Math.cos(angle) * 0.075), '#77757a'))
+    }
+    for (let k = 0; k < 3; k++) parts.push(paint(new THREE.CylinderGeometry(0.01, 0.013, 0.12, 4).rotateX(1.2).translate(0, 0.025, 0).rotateY(k * 2.1), '#3a2516'))
+    return mergeGeometries(parts)
+}
+
+function flame(): THREE.BufferGeometry {
+    return mergeGeometries([[0, 0, 0.17], [0.03, 0.015, 0.11], [-0.03, 0.01, 0.12], [0, -0.032, 0.09]].map(([x, z, tall]) =>
+        new THREE.ConeGeometry(tall * 0.22, tall, 5).translate(x, tall / 2 + 0.01, z)))
 }
 
 /** Gives all of a part one colour, so that parts of different colours fit into one mesh. */

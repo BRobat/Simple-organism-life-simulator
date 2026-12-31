@@ -4,8 +4,13 @@ import { M, samePeople } from './culture.ts';
 /** Sticks and stones that a finished hut is made of. */
 export const MAX_WOOD = 6;
 export const MAX_STONE = 8;
-/** Floats per hut for the renderer: place, wood, stone, share of the store that is full, own number 0 to 1, kind. */
-export const STRUCTURE_STRIDE = 8;
+/** Floats per hut for the renderer: place, wood, stone, share of the store that is full, own number 0 to 1, kind, share of fuel plus 1 while it burns. */
+export const STRUCTURE_STRIDE = 9;
+/** Energy a hearth can keep, as sticks and coal. */
+export const MAX_FUEL = 90;
+
+/** Ticks a fire lasts when nobody looks after it. */
+const EMBERS = 90;
 
 /** What a people builds depends on what it believes in, and every kind of house is good at something else. */
 export const HOUSES = ['tent', 'fort', 'longhouse', 'granary', 'earthHouse'] as const;
@@ -60,6 +65,9 @@ export class Structures {
     /** Energy in the store. */
     readonly store: Float32Array;
     readonly sign: Float32Array;
+    /** Energy in the wood and coal at the hearth, and the tick at which somebody last kept the fire going. */
+    readonly fuel: Float32Array;
+    readonly litAt: Int32Array;
     /** Index into HOUSES. */
     readonly kind: Uint8Array;
     /** Tick at which somebody was last inside. */
@@ -74,7 +82,8 @@ export class Structures {
         this.ids = new Int32Array(capacity);
         this.uid = new Int32Array(capacity);
         this.x = f(); this.y = f(); this.z = f(); this.height = f();
-        this.wood = f(); this.stone = f(); this.store = f(); this.sign = f();
+        this.wood = f(); this.stone = f(); this.store = f(); this.sign = f(); this.fuel = f();
+        this.litAt = new Int32Array(capacity);
         this.usedAt = new Int32Array(capacity);
         this.kind = new Uint8Array(capacity);
         this.free = Int32Array.from({ length: capacity }, (_, i) => capacity - 1 - i);
@@ -90,7 +99,8 @@ export class Structures {
         this.x[id] = x; this.y[id] = y; this.z[id] = z;
         this.height[id] = height;
         this.wood[id] = 1;
-        this.stone[id] = this.store[id] = 0;
+        this.stone[id] = this.store[id] = this.fuel[id] = 0;
+        this.litAt[id] = -EMBERS;
         this.sign[id] = sign;
         this.kind[id] = kind;
         this.usedAt[id] = tick;
@@ -118,6 +128,11 @@ export class Structures {
     /** Energy the store can hold. */
     room(id: number): number {
         return (40 + 25 * this.wood[id]) * this.qualities(id).room;
+    }
+
+    /** Whether there is a fire. It goes out a while after the last one has left. */
+    burning(id: number, tick: number): boolean {
+        return this.fuel[id] > 0 && tick - this.litAt[id] < EMBERS;
     }
 
     /** How far it is finished, 0 to 1. */

@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 /** Parts of the body. The vertex shader poses each one according to the critter's traits. */
-export const Part = { BODY: 0, HEAD: 1, EYE: 2, EAR: 3, HORN: 4, LEG: 5, TAIL: 6, FIN: 7, LEAF: 8, SPIKE: 9, STONE: 11, STICK: 12, BONE: 13 } as const
+export const Part = { BODY: 0, HEAD: 1, EYE: 2, EAR: 3, HORN: 4, LEG: 5, TAIL: 6, FIN: 7, LEAF: 8, SPIKE: 9, STONE: 11, STICK: 12, BONE: 13, BLADE: 16 } as const
 
 /** How finely each part is built. */
 interface Detail {
@@ -62,6 +62,8 @@ export function createCritterGeometry(detail: Detail): THREE.InstancedBufferGeom
     add(stone(), Part.STONE)
     add(stick(near ? 5 : 3), Part.STICK)
     add(near ? bone() : stick(3), Part.BONE)
+    // copper is a blade on a stick, and lumps of coal and ore look like stones of another colour
+    add(blade(), Part.BLADE)
 
     const tail = cone(detail)
     tail.rotateX(-Math.PI / 2) // points backwards
@@ -116,6 +118,16 @@ export function stick(sides = 5): THREE.BufferGeometry {
     const trunk = new THREE.CylinderGeometry(0.03, 0.05, 1, sides, 1).translate(0, 0.5, 0)
     const twig = new THREE.CylinderGeometry(0.015, 0.025, 0.28, 3, 1).translate(0, 0.14, 0).rotateZ(-0.8).translate(0.02, 0.6, 0)
     return merge([trunk, twig])
+}
+
+/** The head of an axe, at the top of a stick. */
+export function blade(): THREE.BufferGeometry {
+    const geometry = new THREE.CylinderGeometry(0.2, 0.2, 0.05, 3, 1)
+    return geometry.rotateX(Math.PI / 2).rotateZ(Math.PI / 2).scale(1, 1.1, 1).translate(0.1, 0.85, 0)
+}
+
+export function axe(): THREE.BufferGeometry {
+    return merge([stick(4), blade()])
 }
 
 export function bone(): THREE.BufferGeometry {

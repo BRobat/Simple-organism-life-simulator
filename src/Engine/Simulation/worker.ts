@@ -1,6 +1,6 @@
 import { PLANT_STRIDE } from './body.ts';
 import { ITEM_STRIDE } from './items.ts';
-import { STRUCTURE_STRIDE } from './structures.ts';
+import { MAX_FUEL, STRUCTURE_STRIDE } from './structures.ts';
 import type { FromWorker, ToWorker } from './protocol.ts';
 import { Simulation, TICKS_PER_SECOND } from './simulation.ts';
 import { STRIDE, SnapshotWriter, describe, pick, successor, trace } from './snapshot.ts';
@@ -128,7 +128,8 @@ function loop(): void {
         for (let k = 0; k < huts.count; k++) {
             const id = huts.ids[k];
             standing.set([huts.x[id], huts.y[id], huts.z[id], huts.wood[id], huts.stone[id], huts.store[id] / huts.room(id),
-                huts.uid[id] * 0.618034 % 1, huts.kind[id]], k * STRUCTURE_STRIDE);
+                huts.uid[id] * 0.618034 % 1, huts.kind[id],
+                huts.fuel[id] / MAX_FUEL * 0.99 + (huts.burning(id, s.tick) ? 1 : 0)], k * STRUCTURE_STRIDE);
         }
         post({ type: 'structures', structures: standing, room: huts.capacity }, [standing.buffer]);
         const { soil, patchOf } = s;
@@ -136,7 +137,9 @@ function loop(): void {
         const ground = Uint8Array.from(patchOf, (patch) => Math.min(255, soil[patch] * 160));
         const heat = Uint8Array.from(s.disasters.heat, (v) => v * 255);
         const moisture = Uint8Array.from(s.terrain.moisture, (v) => v * 255);
-        post({ type: 'ground', soil: ground, moisture, heat }, [ground.buffer, moisture.buffer, heat.buffer]);
+        // both in one byte: coal in steps of 16, and ore below
+        const veins = Uint8Array.from(patchOf, (patch) => Math.min(15, s.coal[patch]) << 4 | Math.min(15, s.ore[patch]));
+        post({ type: 'ground', soil: ground, moisture, heat, veins }, [ground.buffer, moisture.buffer, heat.buffer, veins.buffer]);
     }
     if ((s.terrain.version !== terrainVersion && done - lastHeights > HEIGHTS_MS) || (s.earth !== earth && done - lastHeights > EARTH_MS)) {
         earth = s.earth;

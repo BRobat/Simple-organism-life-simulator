@@ -1,9 +1,13 @@
 import { Grid } from './grid.ts';
 
 /** Things that lie around and can be picked up. 0 is nothing. */
-export const Item = { STONE: 1, STICK: 2, BONE: 3 } as const;
-export const ITEMS = ['stone', 'stick', 'bone'] as const;
-/** Bit of a kind in what a critter knows. */
+export const Item = { STONE: 1, STICK: 2, BONE: 3, COAL: 4, ORE: 5, COPPER: 6 } as const;
+export const ITEMS = ['stone', 'stick', 'bone', 'coal', 'ore', 'copper'] as const;
+/** What a critter can know, one bit each. The first three are the use of a stone, a stick and a bone. */
+export const Skill = { FIRE: 8, MINING: 16, SMELTING: 32 } as const;
+export const SKILLS = 6;
+export const ALL_SKILLS = (1 << SKILLS) - 1;
+/** Bit for the use of a stone, a stick or a bone. */
 export const bitOf = (kind: number) => 1 << (kind - 1);
 
 /** Floats per item for the renderer: place, and kind plus a number of its own from 0 to 1. */

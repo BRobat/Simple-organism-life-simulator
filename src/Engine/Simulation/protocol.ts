@@ -20,7 +20,7 @@ export type ToWorker =
 export type FromWorker =
     | { type: 'terrain'; terrain: TerrainData; bodies: number; plants: number }
     /** State of the ground per terrain cell. */
-    | { type: 'ground'; soil: Uint8Array; moisture: Uint8Array; heat: Uint8Array }
+    | { type: 'ground'; soil: Uint8Array; moisture: Uint8Array; heat: Uint8Array; veins: Uint8Array }
     /** Everything that lies on the ground, see items.ts. */
     | { type: 'items'; items: Float32Array; room: number }
     /** Every hut, see structures.ts. */

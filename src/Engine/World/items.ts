@@ -1,8 +1,8 @@
 import * as THREE from 'three'
 import { ITEM_STRIDE } from '../Simulation/items.ts'
-import { bone, stick, stone } from './critter-geometry.ts'
+import { axe, bone, stick, stone } from './critter-geometry.ts'
 
-/** Stones, sticks and bones on the ground, one instanced draw call each. */
+/** Everything that lies on the ground, one instanced draw call each. */
 export default class GroundItems {
     private meshes: THREE.InstancedMesh[]
 
@@ -11,6 +11,9 @@ export default class GroundItems {
             { geometry: stone(), color: '#8d8b88', size: 0.1 },
             { geometry: lying(stick()), color: '#6b4527', size: 0.2 },
             { geometry: lying(bone()), color: '#e6dcc2', size: 0.13 },
+            { geometry: stone(), color: '#1d1d21', size: 0.13 },
+            { geometry: stone(), color: '#4fa58c', size: 0.13 },
+            { geometry: lying(axe()), color: '#d07a45', size: 0.2 },
         ]
         this.meshes = kinds.map(({ geometry, color, size }) => {
             geometry.scale(size, size, size)

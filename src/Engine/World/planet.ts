@@ -74,6 +74,8 @@ export default class Planet {
         geometry.setAttribute('aMoisture', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
         geometry.setAttribute('aHeat', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
 
+        geometry.setAttribute('aVeins', new THREE.BufferAttribute(new Uint8Array(count * 2), 2, true))
+
         let v = 0, k = 0
         for (let face = 0; face < 6; face++) {
             for (let b = 0; b <= n; b++) {
@@ -193,13 +195,17 @@ export default class Planet {
             shader.uniforms.uAsh = this.ash
             shader.uniforms.uSea = { value: this.map.radius }
             shader.vertexShader = shader.vertexShader
-                .replace('void main() {', `attribute float aSoil;\nattribute float aMoisture;\nattribute float aHeat;\nvarying float vHeat;\nuniform float uSea;\nuniform vec4 uAsh[${CLOUDS}];\nvoid main() {`)
+                .replace('void main() {', `attribute float aSoil;\nattribute float aMoisture;\nattribute float aHeat;\nattribute vec2 aVeins;\nvarying float vHeat;\nuniform float uSea;\nuniform vec4 uAsh[${CLOUDS}];\nvoid main() {`)
                 .replace('#include <color_vertex>', `#include <color_vertex>
                     // land without rain is a desert, and rich soil is dark. Snow and bare rock stay as they are
                     float above = smoothstep(0.02, 0.07, length(position) - uSea);
                     float earth = above * (1.0 - smoothstep(0.25, 0.6, vColor.b));
                     vColor.rgb = mix(vColor.rgb, vec3(0.62, 0.42, 0.2), earth * 0.75 * (1.0 - smoothstep(0.15, 0.6, aMoisture)));
                     vColor.rgb *= mix(1.0, mix(1.15, 0.5, smoothstep(0.1, 0.95, aSoil)), earth * smoothstep(0.1, 0.6, aMoisture));
+                    // coal and green copper ore show through in patches
+                    float speck = 0.5 + 0.5 * sin(position.x * 23.0 + position.y * 31.0) * sin(position.z * 27.0 - position.y * 19.0);
+                    vColor.rgb = mix(vColor.rgb, vec3(0.03, 0.03, 0.035), above * smoothstep(0.1, 0.8, aVeins.x) * mix(0.5, 0.95, speck));
+                    vColor.rgb = mix(vColor.rgb, vec3(0.03, 0.15, 0.08), above * smoothstep(0.1, 0.8, aVeins.y) * mix(0.45, 0.9, 1.0 - speck));
                     // fresh lava leaves black rock, and ash hangs over the land around
                     vHeat = aHeat;
                     vColor.rgb = mix(vColor.rgb, vec3(0.025, 0.02, 0.02), smoothstep(0.02, 0.3, aHeat));
@@ -214,17 +220,19 @@ export default class Planet {
         return material
     }
 
-    /** What the ground is like, per cell: how rich, how damp, and how hot. */
-    setGround(soil: Uint8Array, moisture: Uint8Array, heat: Uint8Array): void {
+    /** What the ground is like, per cell: how rich, how damp, how hot, and what lies below. */
+    setGround(soil: Uint8Array, moisture: Uint8Array, heat: Uint8Array, veins: Uint8Array): void {
+        this.spread(veins.map((both) => (both >> 4) * 17), 'aVeins', 0)
+        this.spread(veins.map((both) => (both & 15) * 17), 'aVeins', 1)
         this.spread(soil, 'aSoil')
         this.spread(moisture, 'aMoisture')
         this.spread(heat, 'aHeat')
     }
 
     /** Spreads values per cell to the vertices around. */
-    private spread(cells: Uint8Array, name: string): void {
+    private spread(cells: Uint8Array, name: string, part = 0): void {
         const attribute = this.geometry.getAttribute(name) as THREE.BufferAttribute
-        const n = this.resolution, out = attribute.array
+        const n = this.resolution, out = attribute.array, size = attribute.itemSize
         let v = 0
         for (let face = 0; face < 6; face++) {
             const base = face * n * n
@@ -232,7 +240,7 @@ export default class Planet {
                 const up = base + Math.min(b, n - 1) * n, down = base + Math.max(b - 1, 0) * n
                 for (let a = 0; a <= n; a++, v++) {
                     const right = Math.min(a, n - 1), left = Math.max(a - 1, 0)
-                    out[v] = (cells[up + right] + cells[up + left] + cells[down + right] + cells[down + left]) >> 2
+                    out[v * size + part] = (cells[up + right] + cells[up + left] + cells[down + right] + cells[down + left]) >> 2
                 }
             }
         }

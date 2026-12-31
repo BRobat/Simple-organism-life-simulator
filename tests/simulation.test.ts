@@ -5,8 +5,8 @@ import { BUDGETED, G, GENE_COUNT, PLANT_BUDGETED, ROOTED, SAFE_LAND, SAFE_SWIM, 
 import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
 import { M, MEME_COUNT, bend, samePeople } from '../src/Engine/Simulation/culture.ts';
-import { HOUSES, MAX_WOOD, QUALITIES, houseFor } from '../src/Engine/Simulation/structures.ts';
-import { Item, bitOf } from '../src/Engine/Simulation/items.ts';
+import { HOUSES, MAX_FUEL, MAX_WOOD, QUALITIES, houseFor } from '../src/Engine/Simulation/structures.ts';
+import { ALL_SKILLS, Item, Skill, bitOf } from '../src/Engine/Simulation/items.ts';
 import { Random } from '../src/Engine/Simulation/random.ts';
 import { PLANT_STRIDE } from '../src/Engine/Simulation/body.ts';
 import type { SimulationSettings } from '../src/Engine/Simulation/simulation.ts';
@@ -607,7 +607,7 @@ test('plants go to the page in a snapshot of their own', () => {
 
 test('stones, sticks and bones lie on dry ground and never run over', () => {
     const s = run(new Simulation(settings()), 3000), { items } = s;
-    const counts = [0, 0, 0, 0];
+    const counts = [...items.counts].map(() => 0);
     for (let k = 0; k < items.count; k++) {
         const id = items.ids[k], x = items.x[id], y = items.y[id], z = items.z[id];
         counts[items.kind[id]]++;
@@ -617,7 +617,7 @@ test('stones, sticks and bones lie on dry ground and never run over', () => {
     }
     assert.deepEqual(counts, [...items.counts], 'the counts are right');
     assert.equal(new Set(items.ids.subarray(0, items.count)).size, items.count);
-    assert.ok(counts[0] === 0 && counts.slice(1).every((count) => count > 0 && count <= items.capacity / 3), `${counts}`);
+    assert.ok(counts[0] === 0 && counts.slice(1, 6).every((count) => count > 0 && count <= items.capacity / 6), `${counts}`);
 });
 
 test('a tool helps only those who hold it and know what it is for', () => {
@@ -649,7 +649,7 @@ test('clever hands pick things up, tricks are learned by watching, and nobody is
         assert.ok(s.knows.every((known) => known === 0));
         const teacher = s.alive[0];
         for (let tick = 0; tick < 150; tick++) {
-            if (shown) { s.holding[teacher] = Item.STICK; s.knows[teacher] = bitOf(Item.STICK); s.usedAt[teacher] = s.tick; }
+            if (shown) { s.holding[teacher] = Item.STICK; s.knows[teacher] = s.shows[teacher] = bitOf(Item.STICK); s.usedAt[teacher] = s.tick; }
             s.step();
         }
         return s.lessons;
@@ -672,8 +672,8 @@ test('clever hands pick things up, tricks are learned by watching, and nobody is
 });
 
 test('memes spread by copying, only to those with a brain, and are not inherited', () => {
-    const spread = (brain: number) => {
-        const s = new Simulation(settings({ organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s);
+    const spread = (brain: number, seed = 1) => {
+        const s = new Simulation(settings({ seed, organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s);
         s.release('design', at, 0.4, 20, 0, genome({ brain, photosynthesis: 0.9, diet: 0, swimming: 0, armor: 0, attack: 0, fear: 0, social: 0.9 }));
         assert.ok(s.memes.every((meme) => meme === -1), 'nobody is born with any');
         const teacher = s.alive[0];
@@ -683,7 +683,8 @@ test('memes spread by copying, only to those with a brain, and are not inherited
         return { signs, copied: s.copied };
     };
     assert.deepEqual(spread(0), { signs: [], copied: 0 });
-    const { signs, copied } = spread(1);
+    // somebody may found a people of its own before the teacher comes by, so look at a few worlds
+    const worlds = [1, 2, 3, 4, 5].map((seed) => spread(1, seed)), signs = worlds.flatMap((world) => world.signs), copied = worlds.reduce((sum, world) => sum + world.copied, 0);
     assert.ok(copied > 10 && signs.length > 5, `${copied} copied, ${signs.length} with a sign`);
     assert.ok(signs.filter((sign) => samePeople(sign, 0.9)).length > signs.length * 0.7, 'mostly the same people');
 });
@@ -735,7 +736,11 @@ test('builders put up huts and mend them, others do not, and empty huts fall apa
 
     const { s, release } = village({ building: 0.95, storing: 0.9 });
     release(lowland(s));
-    run(s, 2500);
+    let sheltered = 0;
+    for (let t = 0; t < 2500; t++) {
+        s.step();
+        for (const i of s.alive.subarray(0, s.population)) if (s.shelter[i] > 0) sheltered++;
+    }
     const { structures: huts } = s;
     assert.ok(huts.count > 2, `${huts.count} huts`);
     for (const id of huts.ids.subarray(0, huts.count)) {
@@ -743,7 +748,7 @@ test('builders put up huts and mend them, others do not, and empty huts fall apa
         const h = s.terrain.heightAt(huts.x[id], huts.y[id], huts.z[id]);
         assert.ok(h > -0.03 && Math.abs(Math.hypot(huts.x[id], huts.y[id], huts.z[id]) - s.terrain.radius - h) < 0.05, 'stands on the ground');
     }
-    assert.ok(Array.from(s.alive.subarray(0, s.population)).some((i) => s.shelter[i] > 0), 'somebody is at home');
+    assert.ok(sheltered > 100, `at home for ${sheltered} ticks`);
 
     for (const i of s.alive.slice(0, s.population)) if (!s.traits.rooted[i]) s.hp[i] = 0;
     for (const id of huts.ids.subarray(0, huts.count)) huts.wood[id] = Math.min(huts.wood[id], 0.6);
@@ -796,4 +801,63 @@ test('what a people builds depends on what it believes in', () => {
     run(s, 1000);
     const kinds = Array.from(s.structures.ids.subarray(0, s.structures.count), (id) => HOUSES[s.structures.kind[id]]);
     assert.ok(kinds.length > 0 && kinds.filter((kind) => kind === 'fort').length > kinds.length / 2, kinds.join());
+});
+
+/** One critter at home in a finished house, with fuel at the hearth. */
+const household = (fuel: number, skills: number, holding = 0) => {
+    const s = new Simulation(settings({ seed: 4, organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s), memes = new Float32Array(MEME_COUNT).fill(-1);
+    memes[M.sign] = 0.4;
+    memes[M.fire] = memes[M.mining] = 1;
+    s.release('design', at, 0.1, 1, 0, genome({ hands: 0.8, upright: 0.7, brain: 0.8, diet: 0.1, armor: 0, swimming: 0, photosynthesis: 0, fertility: 0 }), memes);
+    const i = s.alive[0], hut = s.structures.found(s.x[i], s.y[i], s.z[i], s.height[i], 0.4, 0, 0);
+    s.structures.wood[hut] = MAX_WOOD;
+    s.structures.stone[hut] = 8;
+    s.structures.fuel[hut] = fuel;
+    s.home[i] = hut; s.homeUid[i] = s.structures.uid[hut];
+    s.knows[i] = skills; s.holding[i] = holding;
+    s.age[i] = 0;
+    return { s, i, hut };
+};
+
+test('fire needs fuel and somebody who knows how, and turns fuel into warmth and cooked food', () => {
+    for (const [fuel, skills, burns] of [[50, Skill.FIRE, true], [0, Skill.FIRE, false], [50, 0, false]] as const) {
+        const { s, i, hut } = household(fuel, skills), { structures: huts } = s;
+        huts.store[hut] = 60;
+        s.energy[i] = 0.3 * s.traits.maxEnergy[i];
+        let lit = false, warm = 0;
+        for (let t = 0; t < 200; t++) { s.step(); lit ||= huts.burning(hut, s.tick); warm = Math.max(warm, s.shelter[i]); }
+        assert.equal(lit, burns);
+        assert.equal(warm > 1, burns);
+        assert.ok(burns ? huts.fuel[hut] < fuel : huts.fuel[hut] === fuel);
+        assert.ok(huts.fuel[hut] >= 0 && huts.fuel[hut] <= MAX_FUEL);
+    }
+});
+
+test('ore and fuel make copper, which does the work of a stone and a bone but not of a stick', () => {
+    const { s, i, hut } = household(50, Skill.FIRE | Skill.SMELTING, Item.ORE);
+    for (let t = 0; t < 400 && s.smelted === 0; t++) { s.energy[i] = 0.9 * s.traits.maxEnergy[i]; s.step(); }
+    assert.equal(s.smelted, 1);
+    assert.equal(s.holding[i], Item.COPPER);
+    assert.ok(s.structures.fuel[hut] <= 50 - 12);
+    const inside = s as unknown as { wields(i: number, kind: number): boolean };
+    s.knows[i] = ALL_SKILLS;
+    assert.deepEqual([Item.STONE, Item.BONE, Item.STICK].map((kind) => inside.wields(i, kind)), [true, true, false]);
+});
+
+test('miners dig coal and ore out of veins on land, which run out', () => {
+    const { s, i } = household(20, Skill.FIRE | Skill.MINING, Item.STONE), { patchOf } = s as unknown as { patchOf: Int32Array };
+    for (let p = 0, d = s.terrain.cellDirections; p < s.coal.length; p++) {
+        const c = patchOf.indexOf(p) * 3;
+        if (s.coal[p] + s.ore[p] > 0) assert.ok(s.terrain.heightAt(d[c], d[c + 1], d[c + 2]) > -0.3);
+    }
+    const here = patchOf[s.cell[i]];
+    s.coal.fill(0); s.ore.fill(0);
+    s.coal[here] = 3;
+    for (let t = 0; t < 3000 && s.coal[here] >= 1; t++) {
+        s.energy[i] = 0.9 * s.traits.maxEnergy[i];
+        if (s.holding[i] !== Item.STONE) s.holding[i] = Item.STONE;
+        for (const id of s.structures.ids.subarray(0, 1)) s.structures.fuel[id] = 20;
+        s.step();
+    }
+    assert.ok(s.mined >= 2 && s.coal[here] < 1 && s.coal[here] >= 0, `${s.mined} dug, ${s.coal[here]} left`);
 });

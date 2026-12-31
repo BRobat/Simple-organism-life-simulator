@@ -1,4 +1,5 @@
 import { M, MEMES, MEME_COUNT } from './culture.ts';
+import { Item, SKILLS } from './items.ts';
 import { HOUSES } from './structures.ts';
 import type { House } from './structures.ts';
 import { G, GENE_COUNT, GENES } from './genes.ts';
@@ -57,13 +58,21 @@ export interface Stats {
     copied: number;
     gifts: number;
     planted: number;
-    /** Animals that hold something, and how many know the use of a stone, a stick and a bone. */
+    /** Animals that hold something, and how many know each skill: the use of a stone, a stick and a bone, fire, mining and smelting. */
     holding: number;
-    knowing: [number, number, number];
+    knowing: number[];
     discoveries: number;
     lessons: number;
-    /** Stones, sticks and bones on the ground. */
-    lying: [number, number, number];
+    /** What lies on the ground, by ITEMS. */
+    lying: number[];
+    /** Hearths that burn right now, energy in the wood and coal at all of them, and houses that burnt down. */
+    fires: number;
+    fuel: number;
+    burntDown: number;
+    /** Pieces of coal and ore dug out, copper made so far, and animals that hold a copper tool. */
+    mined: number;
+    smelted: number;
+    copper: number;
     sick: number;
     eruptions: number;
     /** Meteorites that have hit. */
@@ -89,7 +98,7 @@ export interface CritterInfo {
     holding: number;
     knows: number;
     /** The hut it lives in: sticks, stones and energy in the store. */
-    home?: { house: House; wood: number; stone: number; store: number };
+    home?: { house: House; wood: number; stone: number; store: number; fuel: number; burning: boolean };
     /** By MEMES, -1 for those it has not got. */
     memes: number[];
 }
@@ -138,15 +147,17 @@ export class SnapshotWriter {
     write(out: Float32Array, selected: number): { count: number; stats: Stats } {
         const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
         const { previous, phase, seen } = this;
-        let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0, holding = 0, atHome = 0, inStore = 0;
+        let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0, holding = 0, atHome = 0, inStore = 0, fires = 0, fuel = 0, copper = 0;
         const houses = HOUSES.map(() => 0);
         for (let k = 0; k < s.structures.count; k++) {
             const id = s.structures.ids[k];
             inStore += s.structures.store[id];
+            fuel += s.structures.fuel[id];
+            if (s.structures.burning(id, s.tick)) fires++;
             houses[s.structures.kind[id]]++;
         }
         const peoples = new Array<number>(PEOPLES).fill(0), customs = MEMES.map(() => 0), carriers = MEMES.map(() => 0);
-        const knowing: Stats['knowing'] = [0, 0, 0];
+        const knowing = new Array<number>(SKILLS).fill(0);
         const plants = { tree: 0, cactus: 0, seaweed: 0, mushroom: 0, trap: 0, herb: 0 };
         let o = 0;
 
@@ -199,7 +210,8 @@ export class SnapshotWriter {
             swimming += s.inWater[i];
             if (s.shelter[i] > 0) atHome++;
             if (s.holding[i] > 0) holding++;
-            for (let kind = 0; kind < 3; kind++) knowing[kind] += s.knows[i] >> kind & 1;
+            if (s.holding[i] === Item.COPPER) copper++;
+            for (let kind = 0; kind < SKILLS; kind++) knowing[kind] += s.knows[i] >> kind & 1;
             if (s.sick[i] > 0) sick++;
             o += STRIDE;
         }
@@ -233,7 +245,8 @@ export class SnapshotWriter {
                 peoples, customs: customs.map((sum, m) => carriers[m] ? sum / carriers[m] : 0), carriers,
                 huts: s.structures.count, houses, atHome, inStore, earth: s.earth,
                 ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted,
-                holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: [s.items.counts[1], s.items.counts[2], s.items.counts[3]],
+                holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: Array.from(s.items.counts.subarray(1)),
+                fires, fuel, burntDown: s.burntDown, mined: s.mined, smelted: s.smelted, copper,
                 sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.disasters.eruptions, impacts: s.disasters.impacts,
             },
         };
@@ -252,7 +265,7 @@ export function describe(s: Simulation, uid: number): CritterInfo | undefined {
         generation: s.generation[i], activity: s.activity[i], sick: s.sick[i] > 0,
         plant: s.traits.rooted[i] ? plantKind(s, i) : undefined, ripe: s.ripe[i],
         holding: s.holding[i], knows: s.knows[i],
-        home: s.homeOf(i) >= 0 ? { house: HOUSES[s.structures.kind[s.home[i]]], wood: s.structures.wood[s.home[i]], stone: s.structures.stone[s.home[i]], store: s.structures.store[s.home[i]] } : undefined,
+        home: s.homeOf(i) >= 0 ? { house: HOUSES[s.structures.kind[s.home[i]]], wood: s.structures.wood[s.home[i]], stone: s.structures.stone[s.home[i]], store: s.structures.store[s.home[i]], fuel: s.structures.fuel[s.home[i]], burning: s.structures.burning(s.home[i], s.tick) } : undefined,
         memes: Array.from(s.memes.subarray(i * MEME_COUNT, (i + 1) * MEME_COUNT)),
     };
 }

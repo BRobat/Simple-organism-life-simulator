@@ -198,8 +198,10 @@ void main() {
         p += base * body * 0.96;
     } else if (part >= 11) {
         // what it holds stands upright in its right front paw
-        grow = step(abs(held - float(part) + 10.0), 0.5);
-        float size = part == 11 ? 0.75 : part == 12 ? 1.5 : 1.15;
+        // coal (4) and ore (5) are lumps like a stone (1), and copper (6) sits on a stick (2)
+        float shown = part == 11 && held > 3.5 && held < 5.5 ? 1.0 : part == 12 && held > 5.5 ? 2.0 : held;
+        grow = step(abs(shown - float(part) + 10.0), 0.5);
+        float size = part == 11 ? 0.75 : part == 13 ? 1.15 : 1.5;
         mat3 tilt = turnX(rear + 0.35 + strike);
         p = tilt * ((p - vec3(0.0, 0.2, 0.0)) * size);
         n = tilt * n;
@@ -255,7 +257,7 @@ void main() {
     vLocal = position;
     vColor = aColor.rgb;
     vTraits = aTraits;
-    vPart = aPart;
+    vPart = part == 11 && held > 3.5 ? held + 10.0 : aPart;
     vCorpse = corpse * (2.0 - aLook.y);
     vSelected = bit(state, 4.0);
     vSick = bit(state, 16.0);

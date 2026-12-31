@@ -178,8 +178,8 @@ byId('restartAction').addEventListener('click', () => {
 
 const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting', 'growing', 'dormant']
 const PLANTS = { herb: 'herb or bush', tree: 'tree', cactus: 'cactus', seaweed: 'seaweed', mushroom: 'mushroom', trap: 'meat-eating plant' }
-const TOOLS_HELD = ['nothing', 'a stone', 'a stick', 'a bone']
-const TRICKS = ['cracking armor', 'reaching high', 'clubbing']
+const TOOLS_HELD = ['nothing', 'a stone', 'a stick', 'a bone', 'coal', 'copper ore', 'a copper axe']
+const TRICKS = ['cracking armor', 'reaching high', 'clubbing', 'making fire', 'mining', 'smelting']
 const known = (knows) => TRICKS.filter((_, k) => knows >> k & 1).join(', ') || 'nothing yet'
 const HOUSE_NAMES = { tent: 'tents', fort: 'forts', longhouse: 'longhouses', granary: 'granaries', earthHouse: 'earth houses' }
 /** A people is named after the colour of its sign. */
@@ -267,6 +267,13 @@ const worldRows = () => {
         row('at home', stats.atHome),
         row('food in store', Math.round(stats.inStore)),
         row('earth moved', Math.round(stats.earth)),
+        title('Fire and copper'),
+        row('hearths burning', stats.fires),
+        row('wood and coal kept', Math.round(stats.fuel)),
+        row('burnt down', stats.burntDown),
+        row('coal and ore dug', stats.mined),
+        row('copper made', stats.smelted),
+        row('have a copper axe', stats.copper),
         title('Disasters'),
         row('eruptions', stats.eruptions),
         row('meteorites', stats.impacts),
@@ -292,6 +299,7 @@ const critterRows = (critter) => {
             row('sticks', Math.ceil(critter.home.wood)),
             row('stones', Math.round(critter.home.stone)),
             row('food', Math.round(critter.home.store)),
+            row('fire', `${critter.home.burning ? 'burning' : 'out'}, ${Math.round(critter.home.fuel)} fuel`),
         ] : []),
         ...(critter.memes[M.sign] >= 0 ? [
             title('Culture'),
