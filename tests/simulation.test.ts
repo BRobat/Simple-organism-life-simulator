@@ -1006,3 +1006,36 @@ test('raiders without food to find take the fuel, and burn the houses of their e
     assert.equal(s.razed, 1);
     assert.equal(huts.uid[theirs], 0);
 });
+
+test('filth gathers where many live, is washed away, and keeps families small', () => {
+    const crowd = (count: number, dirt: number) => {
+        const s = new Simulation(settings({ seed: 4, organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s);
+        s.release('design', at, 0.3, count, 0, genome({ diet: 0.1, armor: 0, swimming: 0, photosynthesis: 0, brain: 0 }));
+        for (let t = 0; t < 700; t++) {
+            if (dirt > 0) s.filth.fill(dirt);
+            for (const i of s.alive.subarray(0, s.population)) if (!s.traits.rooted[i]) s.energy[i] = 0.9 * s.traits.maxEnergy[i];
+            s.step();
+        }
+        return s;
+    };
+    const total = (s: Simulation) => s.filth.reduce((sum, f) => sum + f, 0);
+    const few = crowd(5, 0), clean = crowd(20, 0);
+    assert.ok(total(clean) > total(few) && total(few) > 0);
+    assert.ok(crowd(20, 3).births < clean.births * 0.7, 'fewer young in the dirt');
+    // when they are gone it goes too
+    const s = new Simulation(settings({ organisms: 0, plants: 0, volcanoes: 0 }));
+    s.filth.fill(1);
+    run(s, 3000);
+    assert.ok(s.filth.every((f) => f >= 0 && f < 0.3));
+});
+
+test('the cleanly sweep the ground around them', () => {
+    const [clean, dirty] = [1, -1].map((habit) => {
+        const { s, live } = neighbours({ cleanliness: habit });
+        s.filth.fill(1);
+        const i = s.alive[0];
+        live(200);
+        return s.filth[s.patchOf[s.cell[i]]];
+    });
+    assert.ok(clean < dirty, `${clean} against ${dirty}`);
+});

@@ -84,7 +84,7 @@ export default class World {
             this.plants = new Plants(this.scene, message.plants, message.terrain.radius)
             this.effects = new DisasterEffects(this.scene, this.planet.map)
         } else if (message.type === 'ground') {
-            this.planet?.setGround(message.soil, message.moisture, message.heat, message.veins)
+            this.planet?.setGround(message.soil, message.moisture, message.heat, message.veins, message.filth)
         } else if (message.type === 'items') {
             this.items ??= new GroundItems(this.scene, message.room)
             this.items.set(message.items)

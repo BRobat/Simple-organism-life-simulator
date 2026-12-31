@@ -46,6 +46,8 @@ export interface Stats {
     customs: number[];
     carriers: number[];
     ideas: number;
+    /** Mean filth where the animals are. */
+    filth: number;
     /** Pairs of peoples at war, animals killed by another people, raids that got something, and houses burnt by raiders. */
     wars: [number, number][];
     fallen: number;
@@ -154,6 +156,7 @@ export class SnapshotWriter {
     write(out: Float32Array, selected: number): { count: number; stats: Stats } {
         const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
         const { previous, phase, seen } = this;
+        let filth = 0;
         let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0, holding = 0, atHome = 0, inStore = 0, fires = 0, fuel = 0, copper = 0;
         const houses = HOUSES.map(() => 0), machines = [0, 0, 0];
         for (let k = 0; k < s.structures.count; k++) {
@@ -216,6 +219,7 @@ export class SnapshotWriter {
             else if (leaves > meat) grazers++;
             else meatEaters++;
             swimming += s.inWater[i];
+            filth += s.filth[s.patchOf[s.cell[i]]];
             if (s.shelter[i] > 0) atHome++;
             if (s.holding[i] > 0) holding++;
             if (s.holding[i] === Item.COPPER) copper++;
@@ -251,7 +255,7 @@ export class SnapshotWriter {
                 plantBirths: s.plantBirths, plantDeaths: s.plantDeaths, plantsEaten: s.plantsEaten, tookRoot: s.tookRoot, pulledUp: s.pulledUp,
                 trees: plants.tree, cacti: plants.cactus, seaweeds: plants.seaweed, mushrooms: plants.mushroom, traps: plants.trap,
                 peoples, customs: customs.map((sum, m) => carriers[m] ? sum / carriers[m] : 0), carriers,
-                wars: s.feuds.wars(peoples), fallen: s.fallen, raids: s.raids, razed: s.razed,
+                filth: filth / Math.max(1, s.animals), wars: s.feuds.wars(peoples), fallen: s.fallen, raids: s.raids, razed: s.razed,
                 huts: s.structures.count, houses, atHome, inStore, earth: s.earth,
                 ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted,
                 holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: Array.from(s.items.counts.subarray(1)),

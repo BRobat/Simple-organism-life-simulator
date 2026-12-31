@@ -247,6 +247,7 @@ const worldRows = () => {
         row('meat eaters', stats.meatEaters),
         row('in water', stats.swimming),
         row('sick', stats.sick),
+        row('filth around them', `${Math.round(stats.filth * 100)}%`),
         row('born', stats.births),
         row('evolved from plants', stats.pulledUp),
         title('Tools'),

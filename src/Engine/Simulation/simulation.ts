@@ -187,6 +187,16 @@ const SMOKE_ROOM = 14;         // fuel that it takes to fill the air above a uni
 const SMOG_CLEARS = 0.00005;   // share per tick
 const SMOG_DIMS = 0.45;        // share of the sunlight that the thickest smog takes
 
+// Filth. Everybody leaves some, and where too many live it makes them ill and few are born.
+const FILTH = 0.0011;          // per look around, for a body of mass 1 on a unit of area
+const CARRION = 0.05;          // per unit of rotting meat
+const FILTH_FADES = 0.0005;    // share per tick on dry land. Rain doubles it
+const TIDE = 4;                // times faster in the sea
+const PLAGUE = 0.0006;         // chance per look around to fall ill where the filth is 1
+const BARREN = 6;              // that many times longer between broods there. It hardly matters while the place is half clean
+const MANURE = 0.1;            // soil out of filth
+const SWEEPS = 0.03;           // share of it that the cleanest dig in per look around
+
 // War. A grudge grows with everything one people suffers from another, and fades when nothing happens.
 const BLOW = 0.004;            // per hit
 const DEATH = 0.06;
@@ -275,7 +285,7 @@ export class Simulation {
     readonly generation: Int32Array;
     private readonly effectTime: Uint8Array;
     private readonly height: Float32Array;
-    private readonly cell: Int32Array;     // terrain cell it stands on
+    readonly cell: Int32Array;             // terrain cell it stands on
     private readonly strength: Float32Array;
     private readonly throttle: Float32Array;
     private readonly wx: Float32Array; // where it wants to go
@@ -342,6 +352,9 @@ export class Simulation {
     readonly loot: Float32Array;
     /** Friends around it. */
     private readonly allies: Uint8Array;
+    /** Filth per patch of soil. 1 is what makes a place unhealthy. */
+    readonly filth: Float32Array;
+    private readonly patchArea: number;
     /** Water that mills bring, per patch of soil, 0 to 1. It adds to the rain. */
     readonly water: Float32Array;
     /** What everybody has picked up from others, MEME_COUNT values each, see culture.ts. */
@@ -447,7 +460,9 @@ export class Simulation {
         this.coal = f(patches); this.ore = f(patches);
         this.water = f(patches);
         this.layVeins();
-        this.patchEnergy = SOIL_ENERGY * 4 * Math.PI * settings.radius ** 2 / patches;
+        this.patchArea = 4 * Math.PI * settings.radius ** 2 / patches;
+        this.filth = new Float32Array(patches);
+        this.patchEnergy = SOIL_ENERGY * this.patchArea;
 
         this.disasters = new Disasters(this.terrain, new Random(settings.seed + 13), settings.volcanoes);
         this.populate();
@@ -871,6 +886,10 @@ export class Simulation {
         this.smog *= 1 - SMOG_CLEARS;
         for (let p = slice; p < soil.length; p += SOIL_SLICES) {
             if (this.water[p] > 0) this.water[p] = Math.max(0, this.water[p] - WATER_DRIES * SOIL_SLICES);
+            if (this.filth[p] > 0) {
+                const cell = this.patchCell[p], d = this.terrain.cellDirections, wet = this.terrain.heightAt(d[cell * 3], d[cell * 3 + 1], d[cell * 3 + 2]) < 0;
+                this.filth[p] *= Math.max(0, 1 - FILTH_FADES * SOIL_SLICES * (wet ? TIDE : 1 + this.moistureAt(cell)));
+            }
             const rotten = this.litter[p] * ROT * SOIL_SLICES;
             this.litter[p] -= rotten;
             // rich soil only washes out slowly
@@ -898,6 +917,7 @@ export class Simulation {
             const rotten = Math.min(this.meat[c], CORPSE_DECAY * (this.meat[c] + 8));
             this.meat[c] -= rotten;
             this.litterAt(this.cell[id], rotten);
+            this.filth[this.patchOf[this.cell[id]]] += CARRION * rotten / 100 / this.patchArea;
             if (this.meat[c] > 0.5) continue;
             if (this.random.next() < BONE_REMAINS * this.items.room(Item.BONE)) this.drop(Item.BONE, id, BONE_LIFE);
             this.dead[k] = this.dead[--this.corpses];
@@ -1361,10 +1381,10 @@ export class Simulation {
                     if (friendly) {
                         allies++;
                         if (this.raid[j] >= 0) party = j;
-                        // friends in a fight get help
+                        // friends in a fight with an enemy get help
                         const enemy = this.target[j];
                         if (this.activity[j] === Activity.FIGHT && enemy >= 0 && enemy < n && this.hasTarget(j) && t.rooted[enemy] === 0 && hunger < 0.8
-                            && !samePeople(sign, memes[enemy * MEME_COUNT + M.sign]) && this.canReach(i, enemy)) {
+                            && (this.feuds.between(sign, memes[enemy * MEME_COUNT + M.sign]) >= WAR || this.activity[enemy] === Activity.RAID) && this.canReach(i, enemy)) {
                             const score = mind * (0.3 + aggression) * social / (d + 0.4);
                             if (score > bestScore) { bestScore = score; best = enemy; foe = true; }
                         }
@@ -1458,8 +1478,9 @@ export class Simulation {
         this.allies[i] = Math.min(255, allies);
         this.shade[i] = shade;
         this.mate[i] = mate;
-        if (healthy && crowd > 0) {
-            const risk = (exposure * CONTAGION + crowd * crowd * OUTBREAK * this.settings.disease) * (1 - 0.9 * t.resistance[i]);
+        const patch = this.patchOf[this.cell[i]], filth = this.filth[patch] += FILTH * t.mass[i] * growth[i] ** 2 / this.patchArea;
+        if (healthy) {
+            const risk = (exposure * CONTAGION * (1 + filth) + filth * filth * PLAGUE * this.settings.disease + crowd * crowd * OUTBREAK * this.settings.disease) * (1 - 0.9 * t.resistance[i]);
             if (random.next() < risk) this.sick[i] = SICK_TICKS;
         }
 
@@ -1515,7 +1536,7 @@ export class Simulation {
             const f = side === 0 ? 1 : 0.6, l = side * 0.8;
             const dx = hx * f + sx * l, dy = hy * f + sy * l, dz = hz * f + sz * l;
             const h = terrain.heightAt(px + dx * reach, py + dy * reach, pz + dz * reach);
-            let value = 0;
+            let value = -1.5 * Math.min(2, this.filth[this.patchOf[terrain.cell]]);
             if (this.disasters.heat[terrain.cell] > BURNING) value -= 8;
             if (h > 0) {
                 const slope = (h - Math.max(0, here)) / reach;
@@ -1581,7 +1602,13 @@ export class Simulation {
                     throttle = Math.max(throttle, 0.5);
                 } else if (goal === -2) throttle = 0;
             }
-            if (hunger < 0.65) this.shapeLand(i, hx, hy, hz);
+            if (hunger < 0.65) {
+                this.shapeLand(i, hx, hy, hz);
+                // what is swept away ends up on the fields
+                const swept = filth * SWEEPS * this.habit(i, 'cleanliness');
+                this.filth[patch] -= swept;
+                this.soil[patch] = Math.min(2, this.soil[patch] + swept * MANURE);
+            }
         }
 
         // empty hands look for something to pick up, unless there is something more urgent
@@ -1772,7 +1799,7 @@ export class Simulation {
             if (hp[i] <= 0) { energy[i] = 0; return Cause.HUNGER; }
         } else {
             const full = t.maxHp[i] * growth[i];
-            if (hp[i] < full && e > maxEnergy * 0.2 && this.sick[i] <= 0) { hp[i] = Math.min(full, hp[i] + 0.05 * pace * (1 + 2 * this.shelter[i])); e -= 0.03 * pace; }
+            if (hp[i] < full && e > maxEnergy * 0.2 && this.sick[i] <= 0) { hp[i] = Math.min(full, hp[i] + 0.05 * pace * (1 + 2 * this.shelter[i]) / (1 + this.filth[this.patchOf[this.cell[i]]])); e -= 0.03 * pace; }
             if (growth[i] < 1) {
                 if (e > maxEnergy * 0.15) {
                     const grown = Math.min(1 - growth[i], 0.0015 * pace);
@@ -1781,7 +1808,7 @@ export class Simulation {
                     e -= grown * t.mass[i] * 30;
                 }
             } else if (this.broodCooldown[i] > 0) {
-                this.broodCooldown[i] -= pace;
+                this.broodCooldown[i] -= pace / (1 + BARREN * this.filth[this.patchOf[this.cell[i]]] ** 3);
             } else if (e > maxEnergy * 0.75) {
                 e = this.breed(i, e);
             }

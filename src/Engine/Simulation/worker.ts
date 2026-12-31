@@ -139,7 +139,8 @@ function loop(): void {
         const moisture = Uint8Array.from(s.terrain.moisture, (v, cell) => Math.min(1, v + s.water[patchOf[cell]]) * 255);
         // both in one byte: coal in steps of 16, and ore below
         const veins = Uint8Array.from(patchOf, (patch) => Math.min(15, s.coal[patch]) << 4 | Math.min(15, s.ore[patch]));
-        post({ type: 'ground', soil: ground, moisture, heat, veins }, [ground.buffer, moisture.buffer, heat.buffer, veins.buffer]);
+        const filth = Uint8Array.from(patchOf, (patch) => Math.min(255, s.filth[patch] * 100));
+        post({ type: 'ground', soil: ground, moisture, heat, veins, filth }, [filth.buffer, ground.buffer, moisture.buffer, heat.buffer, veins.buffer]);
     }
     if ((s.terrain.version !== terrainVersion && done - lastHeights > HEIGHTS_MS) || (s.earth !== earth && done - lastHeights > EARTH_MS)) {
         earth = s.earth;
