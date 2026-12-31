@@ -24,18 +24,13 @@ const FRAMES: Record<House, Pole[]> = {
     // the frame of the door, and a few that hold up the earth
     earthHouse: [[-0.07, 0, 0.23, 0, 0, 0.45], [0.07, 0, 0.23, 0, 0, 0.45], ...around(0.18, -0.7, 0.72).slice(0, 4)],
 }
-/** Where the flag sticks out, and where the food lies. */
-const FLAG: Record<House, [number, number, number]> = {
-    tent: [-0.05, 0, 0], fort: [0, 0.06, 0], longhouse: [0, 0, 0.3], granary: [0, 0.12, 0], earthHouse: [0, -0.06, 0],
-}
 
-/** The huts critters build: poles leaning together with leaves over them, a ring of stones, a flag and the food in store. */
+/** The huts critters build: poles leaning together with leaves over them, a ring of stones and the food in store. */
 export default class Huts {
     private poles: THREE.InstancedMesh
     /** Walls and roofs, by kind of house. */
     private covers: THREE.InstancedMesh[]
     private stones: THREE.InstancedMesh
-    private flags: THREE.InstancedMesh
     private food: THREE.InstancedMesh
 
     constructor(scene: THREE.Scene, room: number) {
@@ -51,22 +46,21 @@ export default class Huts {
         this.poles = mesh(stick(4).scale(0.36, 0.36, 0.36), '#6b4527', room * POLES)
         this.covers = HOUSES.map((house) => mesh(cover(house), '#ffffff', room, true))
         this.stones = mesh(stone().scale(0.13, 0.13, 0.13), '#8d8b88', room * MAX_STONE)
-        this.flags = mesh(flag(), '#ffffff', room)
         this.food = mesh(new THREE.IcosahedronGeometry(0.045, 1), '#b8443a', room)
     }
 
     set(structures: Float32Array): void {
         const up = new THREE.Vector3(), y = new THREE.Vector3(0, 1, 0), base = new THREE.Matrix4(), part = new THREE.Matrix4()
         const place = new THREE.Vector3(), turn = new THREE.Quaternion(), spin = new THREE.Quaternion(), size = new THREE.Vector3(1, 1, 1)
-        const color = new THREE.Color(), offset = new THREE.Vector3(), euler = new THREE.Euler()
-        let poles = 0, stones = 0, huts = 0, food = 0
+        const offset = new THREE.Vector3(), euler = new THREE.Euler()
+        let poles = 0, stones = 0, food = 0
         const covers = HOUSES.map(() => 0)
         const put = (mesh: THREE.InstancedMesh, k: number, at: THREE.Vector3, rotation: THREE.Euler, scale: number) =>
             mesh.setMatrixAt(k, part.compose(at, turn.setFromEuler(rotation), size.setScalar(scale)).premultiply(base))
 
-        for (let o = 0; o < structures.length; o += STRUCTURE_STRIDE, huts++) {
-            const wood = structures[o + 3], rocks = Math.min(MAX_STONE, Math.round(structures[o + 4])), full = structures[o + 5], own = structures[o + 7]
-            const kind = structures[o + 8], house = HOUSES[kind], ring = RING[house]
+        for (let o = 0; o < structures.length; o += STRUCTURE_STRIDE) {
+            const wood = structures[o + 3], rocks = Math.min(MAX_STONE, Math.round(structures[o + 4])), full = structures[o + 5], own = structures[o + 6]
+            const kind = structures[o + 7], house = HOUSES[kind], ring = RING[house]
             place.fromArray(structures, o)
             up.copy(place).normalize()
             turn.setFromUnitVectors(y, up).multiply(spin.setFromAxisAngle(y, own * Math.PI * 2))
@@ -83,23 +77,18 @@ export default class Huts {
                 const angle = (k + 0.5) / MAX_STONE * Math.PI * 2
                 put(this.stones, stones++, offset.set(Math.sin(angle) * (house === 'longhouse' ? 0.3 : ring), -0.01, Math.cos(angle) * ring), euler.set(0, k * 2.4, 0), 0.85 + 0.3 * (k * 0.618 % 1))
             }
-            put(this.flags, huts, offset.set(...FLAG[house]), euler.set(0, 0, 0), 1)
-            this.flags.setColorAt(huts, color.setHSL(structures[o + 6], 0.85, 0.5))
             if (full > 0.03) put(this.food, food++, offset.set(0.13, 0.03, ring), euler.set(0, 0, 0), 0.5 + full)
         }
-        for (const [mesh, count] of [[this.poles, poles], ...this.covers.map((mesh, k) => [mesh, covers[k]] as const), [this.stones, stones], [this.flags, huts], [this.food, food]] as const) {
+        for (const [mesh, count] of [[this.poles, poles], ...this.covers.map((mesh, k) => [mesh, covers[k]] as const), [this.stones, stones], [this.food, food]] as const) {
             mesh.count = count
-            for (const attribute of [mesh.instanceMatrix, mesh.instanceColor]) {
-                if (!attribute) continue
-                attribute.clearUpdateRanges()
-                attribute.addUpdateRange(0, count * attribute.itemSize)
-                attribute.needsUpdate = true
-            }
+            mesh.instanceMatrix.clearUpdateRanges()
+            mesh.instanceMatrix.addUpdateRange(0, count * 16)
+            mesh.instanceMatrix.needsUpdate = true
         }
     }
 
     dispose(): void {
-        for (const mesh of [this.poles, ...this.covers, this.stones, this.flags, this.food]) {
+        for (const mesh of [this.poles, ...this.covers, this.stones, this.food]) {
             mesh.removeFromParent()
             mesh.geometry.dispose()
             ;(mesh.material as THREE.Material).dispose()
@@ -153,14 +142,4 @@ function paint(geometry: THREE.BufferGeometry, color: string): THREE.BufferGeome
     const colors = new Float32Array(out.getAttribute('position').count * 3)
     for (let k = 0; k < colors.length; k += 3) colors.set([r, g, b], k)
     return out.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-}
-
-/** A pennant on a thin pole that sticks out of the top. */
-function flag(): THREE.BufferGeometry {
-    const pole = new THREE.CylinderGeometry(0.008, 0.008, 0.48, 4).translate(0, 0.24, 0).toNonIndexed()
-    const cloth = new THREE.BufferGeometry()
-    cloth.setAttribute('position', new THREE.Float32BufferAttribute([0, 0.48, 0, 0, 0.36, 0, 0.17, 0.42, 0], 3))
-    cloth.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0], 2))
-    cloth.computeVertexNormals()
-    return mergeGeometries([pole, cloth])
 }

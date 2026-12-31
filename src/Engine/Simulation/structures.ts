@@ -4,8 +4,8 @@ import { M, samePeople } from './culture.ts';
 /** Sticks and stones that a finished hut is made of. */
 export const MAX_WOOD = 6;
 export const MAX_STONE = 8;
-/** Floats per hut for the renderer: place, wood, stone, share of the store that is full, sign, own number 0 to 1, kind. */
-export const STRUCTURE_STRIDE = 9;
+/** Floats per hut for the renderer: place, wood, stone, share of the store that is full, own number 0 to 1, kind. */
+export const STRUCTURE_STRIDE = 8;
 
 /** What a people builds depends on what it believes in, and every kind of house is good at something else. */
 export const HOUSES = ['tent', 'fort', 'longhouse', 'granary', 'earthHouse'] as const;
