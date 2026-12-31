@@ -1,6 +1,8 @@
 import Engine from './Engine/engine.ts'
 import Preview from './Engine/World/preview.ts'
 import { GENES, G, SAFE_LAND, SAFE_SWIM } from './Engine/Simulation/genes.ts'
+import { MEMES, M } from './Engine/Simulation/culture.ts'
+import { PEOPLES } from './Engine/Simulation/snapshot.ts'
 import { generateName } from './Engine/Utils/name-generator.ts'
 
 const engine = new Engine(document.querySelector('canvas.webgl'))
@@ -178,6 +180,11 @@ const PLANTS = { herb: 'herb or bush', tree: 'tree', cactus: 'cactus', seaweed: 
 const TOOLS_HELD = ['nothing', 'a stone', 'a stick', 'a bone']
 const TRICKS = ['cracking armor', 'reaching high', 'clubbing']
 const known = (knows) => TRICKS.filter((_, k) => knows >> k & 1).join(', ') || 'nothing yet'
+/** A people is named after the colour of its sign. */
+const peopleName = (hue) => {
+    const k = Math.floor(hue * PEOPLES) % PEOPLES, name = generateName((k * 0.618) % 1, (k * 0.381) % 1, (k * 0.271) % 1)
+    return name.charAt(0).toUpperCase() + name.slice(1)
+}
 /** These do nothing until somebody takes root. */
 const PLANT_GENES = ['height', 'fruit', 'poison']
 const HIDDEN_GENES = ['red', 'green', 'blue']
@@ -244,6 +251,15 @@ const worldRows = () => {
         ...TRICKS.map((trick, k) => row(`know ${trick}`, stats.knowing[k])),
         row('found out alone', stats.discoveries),
         row('learned by watching', stats.lessons),
+        title('Culture'),
+        row('have a culture', stats.carriers[M.sign]),
+        ...stats.peoples.map((count, k) => [count, k]).filter(([count]) => count > 0).sort((a, b) => b[0] - a[0]).slice(0, 3)
+            .map(([count, k]) => row(`the ${peopleName((k + 0.5) / PEOPLES)}`, count)),
+        ...MEMES.map((meme, m) => [meme, m]).filter(([, m]) => m !== M.sign && stats.carriers[m] > 0).map(([meme, m]) => row(meme, bar(stats.customs[m]))),
+        row('new ideas', stats.ideas),
+        row('ideas copied', stats.copied),
+        row('meals shared', stats.gifts),
+        row('seeds planted', stats.planted),
         title('Disasters'),
         row('eruptions', stats.eruptions),
         row('meteorites', stats.impacts),
@@ -263,6 +279,11 @@ const critterRows = (critter) => {
         row('generation', critter.generation),
         ...(traits.grasp > 0 ? [row('holds', TOOLS_HELD[critter.holding]), row('knows', known(critter.knows))] : []),
         ...(plant && traits.fruit > 0 ? [row('fruit', bar(critter.ripe / traits.fruit))] : []),
+        ...(critter.memes[M.sign] >= 0 ? [
+            title('Culture'),
+            row('people', peopleName(critter.memes[M.sign])),
+            ...MEMES.map((meme, m) => [meme, critter.memes[m]]).filter(([meme, value]) => meme !== 'sign' && value >= 0).map(([meme, value]) => row(meme, bar(value))),
+        ] : []),
         title('Genes'),
         ...Object.entries(genes).filter(([gene]) => !HIDDEN_GENES.includes(gene) && (plant || !PLANT_GENES.includes(gene))).map(([gene, value]) => row(readable(gene), bar(value))),
     ]

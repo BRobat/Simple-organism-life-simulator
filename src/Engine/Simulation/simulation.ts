@@ -1,6 +1,8 @@
 import { BODY_SHAPE, writeBody } from './body.ts';
 import { FIRST_MARKER, G, GENE_COUNT, ROOTED, SAFE_LAND, SAFE_SWIM, express, founderGenes, inherit, plantGenes, randomGenes } from './genes.ts';
 import type { TraitName, Traits } from './genes.ts';
+import { M, MEME_COUNT, bend, copyMeme, inventMeme, reason, samePeople } from './culture.ts';
+import type { MemeName } from './culture.ts';
 import { Grid } from './grid.ts';
 import { Item, Items, bitOf } from './items.ts';
 import { Random } from './random.ts';
@@ -80,6 +82,7 @@ const PLANT_UPKEEP = 0.05;
 const DORMANT = 0.25;          // share of the upkeep that is left at night
 const ROT_YIELD = 0.6;         // there is less in it than in fresh meat
 const CROWDING = 3;            // how much taller neighbours cut the light
+const MUSHROOM_ROOM = 0.12;   // the same for mushrooms
 const ELBOW_ROOM = 0.16;      // no seed sprouts closer than this to another plant, and further from wide ones
 const GROWTH_COST = 16;        // energy for each unit of mass
 const RIPENING = 0.0012;       // share of the full fruit
@@ -226,6 +229,13 @@ export class Simulation {
     readonly usedAt: Int32Array;
     /** The item it is on its way to, or -1. */
     private readonly wanted: Int32Array;
+    /** What everybody has picked up from others, MEME_COUNT values each, see culture.ts. */
+    readonly memes: Float32Array;
+    /** Memes thought up and taken over from others, meals given away, seeds sown with care. */
+    ideas = 0;
+    copied = 0;
+    gifts = 0;
+    planted = 0;
     /** Uses found out alone, and seen from others. */
     discoveries = 0;
     lessons = 0;
@@ -291,6 +301,7 @@ export class Simulation {
         this.mate = new Int32Array(n).fill(-1);
         this.meat = f(); this.corpseMeat = f(); this.corpseRadius = f(); this.corpseColor = f(n * 3); this.corpseBody = f(n * BODY_SHAPE);
         this.holding = new Uint8Array(n); this.knows = new Uint8Array(n);
+        this.memes = new Float32Array(n * MEME_COUNT).fill(-1);
         this.usedAt = new Int32Array(n).fill(-SHOWING); this.wanted = new Int32Array(n).fill(-1);
         this.items = new Items(Math.ceil(ITEM_DENSITY * 4 * Math.PI * settings.radius ** 2), settings.radius + this.terrain.ceiling + 0.1);
         this.ripe = f(); this.carried = new Int16Array(n); this.seeds = f(n * GENE_COUNT); this.seedGeneration = new Int32Array(n);
@@ -390,6 +401,7 @@ export class Simulation {
         if (traits.rooted) this.plants++;
         this.ripe[i] = this.carried[i] = 0;
         this.holding[i] = this.knows[i] = 0;
+        this.memes.fill(-1, i * MEME_COUNT, (i + 1) * MEME_COUNT);
         this.usedAt[i] = -SHOWING;
         this.wanted[i] = -1;
         this.uid[i] = this.nextUid++;
@@ -635,6 +647,16 @@ export class Simulation {
         return worth;
     }
 
+    /** Fear, courage and the like: instinct, bent by culture. */
+    private temper(i: number, gene: number, meme: MemeName): number {
+        return bend(this.genes[i * GENE_COUNT + gene], this.memes[i * MEME_COUNT + M[meme]], reason(this.traits.wits[i]));
+    }
+
+    /** How strongly it keeps a habit that no gene knows of. */
+    private habit(i: number, meme: MemeName): number {
+        return bend(0, this.memes[i * MEME_COUNT + M[meme]], reason(this.traits.wits[i]));
+    }
+
     /** True when it holds this and knows what to do with it. */
     private wields(i: number, kind: number): boolean {
         return this.holding[i] === kind && (this.knows[i] & bitOf(kind)) !== 0;
@@ -691,9 +713,13 @@ export class Simulation {
         const vision = t.vision[i], visionSq = vision * vision;
         const size = t.radius[i] * growth[i];
         const hunger = 1 - Math.min(1, this.energy[i] / t.maxEnergy[i]);
-        const aggression = genes[gi + G.aggression];
-        const fear = genes[gi + G.fear];
-        const social = genes[gi + G.social];
+        const aggression = this.temper(i, G.aggression, 'fierceness');
+        const fear = this.temper(i, G.fear, 'caution');
+        const social = this.temper(i, G.social, 'togetherness');
+        const { memes, energy } = this, mind = reason(t.wits[i]), sign = memes[i * MEME_COUNT + M.sign];
+        // one of those around, picked at random, may teach it something. The hungriest friend may get something to eat
+        let teacher = -1, teachers = 0, friend = -1, need = 0.35;
+        const generous = hunger < 0.4 ? this.habit(i, 'sharing') : 0;
         const red = genes[gi + G.red], green = genes[gi + G.green], blue = genes[gi + G.blue];
         const healthy = this.sick[i] === 0;
         const myMenace = this.strength[i] = this.menace(i), myMeat = t.meatGain[i], mySwim = t.swim[i];
@@ -736,6 +762,8 @@ export class Simulation {
                         continue;
                     }
 
+                    if (mind > 0 && d < 0.7 && memes[j * MEME_COUNT + M.sign] >= 0 && random.next() * ++teachers < 1) teacher = j;
+
                     if (pupil > 0 && this.tick - this.usedAt[j] < SHOWING && this.holding[j] > 0) {
                         const bit = bitOf(this.holding[j]);
                         if ((this.knows[i] & bit) === 0 && random.next() < pupil) { this.knows[i] |= bit; this.lessons++; }
@@ -753,6 +781,11 @@ export class Simulation {
 
                     const dr = genes[gj + G.red] - red, dg = genes[gj + G.green] - green, db = genes[gj + G.blue] - blue;
                     const related = dr * dr + dg * dg + db * db < KIN_DISTANCE_SQ;
+                    const friendly = samePeople(sign, memes[j * MEME_COUNT + M.sign]);
+                    if (generous > 0 && (related || friendly) && d < contact + 0.2 && energy[j] / t.maxEnergy[j] < need) {
+                        need = energy[j] / t.maxEnergy[j];
+                        friend = j;
+                    }
                     if (healthy && d < CONTAGION_RANGE) {
                         crowd++;
                         if (this.sick[j] > 0) exposure += related ? 1 : STRANGER_CONTAGION;
@@ -791,12 +824,25 @@ export class Simulation {
                     let drive = myMeat * hunger * 1.3 * (0.4 + aggression);
                     // the aggressive also clear rivals off their patch, for no direct gain
                     if (aggression > 0.6 && d < 0.4) drive += (aggression - 0.6) * 0.5;
+                    // a common sign keeps the peace, more or less
+                    if (friendly) drive *= 1 - 0.8 * mind;
                     if (drive > 0.05) {
                         // herds are harder to attack
                         const score = drive * odds * odds * (0.4 + growth[j] * t.mass[j]) / ((d + 0.3) * (1 + 0.12 * this.kin[j]));
                         if (score > bestScore) { bestScore = score; best = j; }
                     }
                 }
+            }
+        }
+
+        if (mind > 0) {
+            if (inventMeme(random, memes, i, teacher, mind)) this.ideas++;
+            if (teacher >= 0 && copyMeme(random, memes, teacher, i, mind, energy[teacher] / t.maxEnergy[teacher] > 1 - hunger)) this.copied++;
+            if (friend >= 0) {
+                const gift = Math.min(0.12 * generous * energy[i], t.maxEnergy[friend] - energy[friend]);
+                energy[i] -= gift;
+                energy[friend] += gift;
+                this.gifts++;
             }
         }
 
@@ -839,7 +885,7 @@ export class Simulation {
         } else {
             // plants do not run away, so there is no need to look for another one before this one is gone
             const eats = t.plantGain[i] > 0.05 && hunger > (grazing ? 0.02 : 0.12);
-            const food = !eats ? -1 : grazing && this.foliage(this.target[i]) > 0.08 ? this.target[i] : this.forage(i);
+            const food = !eats ? -1 : grazing && this.foliage(this.target[i]) > Math.max(0.08, this.spares(i)) ? this.target[i] : this.forage(i);
             this.setTarget(i, food);
             if (food >= 0) {
                 const dx = x[food] - px, dy = y[food] - py, dz = z[food] - pz;
@@ -944,6 +990,7 @@ export class Simulation {
 
     /** The most rewarding plant in sight, or -1. */
     private forage(i: number): number {
+        const spared = this.spares(i);
         const { x, y, z, traits: t, plantGrid: grid, uid } = this;
         // mostly a glance at what is near, now and then a good look around
         const px = x[i], py = y[i], pz = z[i], limit = this.random.next() < 0.5 ? 0.5 : t.vision[i];
@@ -967,7 +1014,7 @@ export class Simulation {
                     if (this.inWater[j] ? t.swim[i] < SAFE_SWIM : t.swim[i] > SAFE_LAND) continue;
                     const leaves = this.foliage(j) * Math.min(1, this.hp[j] / 12) * this.withinReach(i, j) * (1 - this.armorAgainst(i, j));
                     const fruit = this.ripe[j] > 1 ? 1.5 : 0;
-                    if (leaves < 0.03 && fruit === 0) continue;
+                    if ((leaves < 0.03 || (spared > 0 && (this.foliage(j) < spared || this.growth[j] < SPROUT))) && fruit === 0) continue;
                     const score = (leaves + fruit) * (1 - t.poison[j] * Math.min(1, taste + 0.5 * t.wits[i])) / (Math.sqrt(dSq) + 0.15);
                     if (score > bestScore) { bestScore = score; best = j; }
                     if (--budget === 0) return best;
@@ -1036,7 +1083,7 @@ export class Simulation {
         if (this.cooldown[i] > 0) this.cooldown[i] -= pace;
         if (this.target[i] >= 0) e = this.engage(i, e, appetite);
         e -= this.move(i, body);
-        if (this.carried[i] > 0 && --this.carried[i] === 0) this.sow(i);
+        if (this.carried[i] > 0 && --this.carried[i] === 0) e -= this.sow(i, e);
 
         if (this.sick[i] !== 0) {
             if (this.sick[i] < 0) this.sick[i]++;
@@ -1113,7 +1160,7 @@ export class Simulation {
         this.cooldown[i] = ATTACK_COOLDOWN;
         this.show(i, Effect.ATTACK);
         this.show(j, Effect.HURT);
-        const social = this.genes[j * GENE_COUNT + G.social];
+        const social = this.temper(j, G.social, 'togetherness');
         // kin around the victim get in the way
         if (t.armor[j] > 0.2) this.use(i, Item.STONE, 1);
         const force = this.use(i, Item.BONE, 1) ? 1 + BONE_FORCE * this.skill(i) : 1;
@@ -1121,10 +1168,15 @@ export class Simulation {
         this.hp[j] -= damage;
         this.alarm[j] = ALARM_TICKS;
         // hit back if brave or strong enough, otherwise run
-        const courage = this.genes[j * GENE_COUNT + G.aggression] + 0.5 - this.genes[j * GENE_COUNT + G.fear];
+        const courage = this.temper(j, G.aggression, 'fierceness') + 0.5 - this.temper(j, G.fear, 'caution');
         if (this.menace(j) * courage > this.menace(i) * 0.5) this.setTarget(j, i);
         else this.setTarget(j, -1);
         return e - 0.35 * t.mass[i];
+    }
+
+    /** Share of its leaves that a plant is left with, by those who hold back. Hunger breaks any custom. */
+    private spares(i: number): number {
+        return this.energy[i] < 0.3 * this.traits.maxEnergy[i] ? 0 : 0.6 * this.habit(i, 'restraint');
     }
 
     /** Takes a bite of a plant, or of its fruit. Returns the energy it gives. */
@@ -1134,7 +1186,7 @@ export class Simulation {
             // fruit are easy to eat, even for those who live off meat, and there are seeds in them
             const bite = Math.min(ripe[j], FEED_RATE * appetite * (1 + 0.5 * t.grasp[i])), gain = bite * Math.max(t.plantGain[i], 0.4 * t.meatGain[i]);
             ripe[j] -= bite;
-            if (this.carried[i] === 0 && this.random.next() < 0.08) {
+            if (this.carried[i] === 0 && this.random.next() < 0.08 + 0.25 * this.habit(i, 'planting')) {
                 this.carried[i] = 100 + this.random.next() * SEED_LIFE;
                 this.seedGeneration[i] = this.generation[j] + 1;
                 this.seeds.set(this.genes.subarray(j * GENE_COUNT, (j + 1) * GENE_COUNT), i * GENE_COUNT);
@@ -1319,16 +1371,23 @@ export class Simulation {
         return e;
     }
 
-    /** An animal gets rid of a seed it has eaten, with something to grow on. */
-    private sow(i: number): void {
-        if (this.population >= this.capacity) return;
+    /** An animal gets rid of a seed it has eaten, with something to grow on. Planters add some
+     * of their own energy, which is what this returns. */
+    private sow(i: number, e: number): number {
+        if (this.population >= this.capacity) return 0;
         const child = this.freeCritters[this.capacity - 1 - this.population];
         inherit(this.random, this.seeds, i * GENE_COUNT, -1, child * GENE_COUNT, this.genes);
-        if (this.genes[child * GENE_COUNT + G.roots] <= ROOTED || this.plants >= this.settings.maxPlants) return;
+        if (this.genes[child * GENE_COUNT + G.roots] <= ROOTED || this.plants >= this.settings.maxPlants) return 0;
         this.spawn(child, this.x[i], this.y[i], this.z[i], 0.2, 0.4);
         this.generation[child] = this.seedGeneration[i];
         this.litterAt(this.cell[i], 6);
         this.plantBirths++;
+        const care = this.habit(i, 'planting');
+        if (care <= 0) return 0;
+        const extra = Math.max(0, Math.min(0.15 * care * e, this.traits.maxEnergy[child] - this.energy[child]));
+        this.energy[child] += extra;
+        this.planted++;
+        return extra;
     }
 
     private show(i: number, effect: number): void {
@@ -1387,7 +1446,7 @@ export class Simulation {
         // tall plants let their seeds fly further
         const spread = plant ? 0.2 + 0.25 * random.next() + 0.9 * t.tall[i] : 0.12;
         // mushrooms are at home under trees
-        const elbow = t.meatGain[i] > t.photoGain[i] ? 0.5 * ELBOW_ROOM : ELBOW_ROOM;
+        const elbow = t.meatGain[i] > t.photoGain[i] ? MUSHROOM_ROOM : ELBOW_ROOM;
         for (let c = 0; c < litter && this.population < n; c++) {
             const child = this.freeCritters[n - 1 - this.population], g = child * GENE_COUNT;
             inherit(random, this.genes, i * GENE_COUNT, paired ? partner * GENE_COUNT : -1, g);

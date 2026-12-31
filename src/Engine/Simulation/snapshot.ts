@@ -1,3 +1,4 @@
+import { M, MEMES, MEME_COUNT } from './culture.ts';
 import { G, GENE_COUNT, GENES } from './genes.ts';
 import type { GeneName, Traits } from './genes.ts';
 import { BODY_SHAPE, PLANT_STRIDE, writeBody, writePlant } from './body.ts';
@@ -10,6 +11,9 @@ export const STRIDE = 32;
 
 /** Bits of the state float. */
 export const StateBit = { WATER: 1, CORPSE: 2, SELECTED: 4, ASLEEP: 8, SICK: 16, EFFECT: 32 } as const;
+
+/** Peoples are counted by the colour of their sign, in this many colours. */
+export const PEOPLES = 12;
 
 export interface Stats {
     tick: number;
@@ -36,6 +40,14 @@ export interface Stats {
     grazers: number;
     meatEaters: number;
     swimming: number;
+    /** Animals by the colour of their sign, and the mean of each meme among those who have it, with their number. */
+    peoples: number[];
+    customs: number[];
+    carriers: number[];
+    ideas: number;
+    copied: number;
+    gifts: number;
+    planted: number;
     /** Animals that hold something, and how many know the use of a stone, a stick and a bone. */
     holding: number;
     knowing: [number, number, number];
@@ -67,6 +79,8 @@ export interface CritterInfo {
     /** See Item, and one bit for each use it knows. */
     holding: number;
     knows: number;
+    /** By MEMES, -1 for those it has not got. */
+    memes: number[];
 }
 
 export type PlantKind = 'mushroom' | 'trap' | 'seaweed' | 'tree' | 'cactus' | 'herb';
@@ -114,6 +128,7 @@ export class SnapshotWriter {
         const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
         const { previous, phase, seen } = this;
         let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0, holding = 0;
+        const peoples = new Array<number>(PEOPLES).fill(0), customs = MEMES.map(() => 0), carriers = MEMES.map(() => 0);
         const knowing: Stats['knowing'] = [0, 0, 0];
         const plants = { tree: 0, cactus: 0, seaweed: 0, mushroom: 0, trap: 0, herb: 0 };
         let o = 0;
@@ -149,6 +164,15 @@ export class SnapshotWriter {
                 + (s.activity[i] === 0 ? StateBit.ASLEEP : 0) + (s.sick[i] > 0 ? StateBit.SICK : 0) + s.effect[i] * StateBit.EFFECT;
             writeBody(s, i, out, o + 16);
             out[o + 27] = s.activity[i];
+            const sign = s.memes[i * MEME_COUNT + M.sign];
+            if (sign >= 0) {
+                out[o + 28] = 1 + sign;
+                peoples[Math.floor(sign * PEOPLES) % PEOPLES]++;
+            }
+            for (let m = 0; m < MEME_COUNT; m++) {
+                const meme = s.memes[i * MEME_COUNT + m];
+                if (meme >= 0) { customs[m] += meme; carriers[m]++; }
+            }
             out[o + 31] = s.holding[i] + (s.tick - s.usedAt[i] < 12 ? 0.5 : 0);
 
             const sun = s.eaten[p], leaves = s.eaten[p + 1], meat = s.eaten[p + 2];
@@ -188,6 +212,8 @@ export class SnapshotWriter {
                 deaths: Object.fromEntries(CAUSES.map((name, c) => [name, s.deaths[c]])) as Stats['deaths'],
                 plantBirths: s.plantBirths, plantDeaths: s.plantDeaths, plantsEaten: s.plantsEaten, tookRoot: s.tookRoot, pulledUp: s.pulledUp,
                 trees: plants.tree, cacti: plants.cactus, seaweeds: plants.seaweed, mushrooms: plants.mushroom, traps: plants.trap,
+                peoples, customs: customs.map((sum, m) => carriers[m] ? sum / carriers[m] : 0), carriers,
+                ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted,
                 holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: [s.items.counts[1], s.items.counts[2], s.items.counts[3]],
                 sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.disasters.eruptions, impacts: s.disasters.impacts,
             },
@@ -207,6 +233,7 @@ export function describe(s: Simulation, uid: number): CritterInfo | undefined {
         generation: s.generation[i], activity: s.activity[i], sick: s.sick[i] > 0,
         plant: s.traits.rooted[i] ? plantKind(s, i) : undefined, ripe: s.ripe[i],
         holding: s.holding[i], knows: s.knows[i],
+        memes: Array.from(s.memes.subarray(i * MEME_COUNT, (i + 1) * MEME_COUNT)),
     };
 }
 

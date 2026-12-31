@@ -26,7 +26,8 @@ export function writeBody(s: Bodies, i: number, out: Float32Array, o: number): v
     // a number of its own, for the pattern of its skin
     out[o + 10] = s.uid[i] * 0.618034 % 1;
     // 11 is for the snapshot: what it is doing
-    out[o + 12] = traits.grasp[i];
+    // so is 12: the colour of its sign
+    out[o + 12] = 0;
     out[o + 13] = share(traits.wits[i], 0.15, 0.6);
     out[o + 14] = traits.upright[i];
 }

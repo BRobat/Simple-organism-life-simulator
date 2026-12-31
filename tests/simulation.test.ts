@@ -4,6 +4,7 @@ import { PerspectiveCamera, Ray, Sphere, Vector3 } from 'three';
 import { BUDGETED, G, GENE_COUNT, PLANT_BUDGETED, ROOTED, SAFE_LAND, SAFE_SWIM, express, inherit } from '../src/Engine/Simulation/genes.ts';
 import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
+import { M, MEME_COUNT, bend, samePeople } from '../src/Engine/Simulation/culture.ts';
 import { Item, bitOf } from '../src/Engine/Simulation/items.ts';
 import { Random } from '../src/Engine/Simulation/random.ts';
 import { PLANT_STRIDE } from '../src/Engine/Simulation/body.ts';
@@ -667,4 +668,41 @@ test('clever hands pick things up, tricks are learned by watching, and nobody is
     s.hp[holder] = 0;
     s.step();
     assert.ok(s.items.counts[kind] >= before, 'left behind');
+});
+
+test('memes spread by copying, only to those with a brain, and are not inherited', () => {
+    const spread = (brain: number) => {
+        const s = new Simulation(settings({ organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s);
+        s.release('design', at, 0.4, 20, 0, genome({ brain, photosynthesis: 0.9, diet: 0, swimming: 0, armor: 0, attack: 0, fear: 0, social: 0.9 }));
+        assert.ok(s.memes.every((meme) => meme === -1), 'nobody is born with any');
+        const teacher = s.alive[0];
+        s.memes.fill(0.9, teacher * MEME_COUNT, (teacher + 1) * MEME_COUNT);
+        run(s, 600);
+        const signs = Array.from(s.alive.subarray(0, s.population)).filter((i) => i !== teacher).map((i) => s.memes[i * MEME_COUNT + M.sign]).filter((sign) => sign >= 0);
+        return { signs, copied: s.copied };
+    };
+    assert.deepEqual(spread(0), { signs: [], copied: 0 });
+    const { signs, copied } = spread(1);
+    assert.ok(copied > 10 && signs.length > 5, `${copied} copied, ${signs.length} with a sign`);
+    assert.ok(signs.filter((sign) => samePeople(sign, 0.9)).length > signs.length * 0.7, 'mostly the same people');
+});
+
+test('culture bends instinct as far as the brain allows, and friends share food without making any', () => {
+    assert.equal(bend(0.2, -1, 1), 0.2, 'no meme, only instinct');
+    assert.equal(bend(0.2, 1, 0), 0.2, 'no brain, only instinct');
+    assert.ok(bend(0.2, 1, 1) > bend(0.2, 1, 0.4) && bend(0.2, 1, 0.4) > 0.2);
+    assert.ok(samePeople(0.98, 0.02) && !samePeople(0.2, 0.5) && !samePeople(-1, -1));
+
+    const share = (sharing: number) => {
+        const s = new Simulation(settings({ organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s);
+        s.release('design', at, 0.1, 6, 0, genome({ brain: 1, photosynthesis: 0, diet: 0.5, swimming: 0, armor: 0, attack: 0, social: 1, fear: 0 }));
+        const everyone = Array.from(s.alive.subarray(0, s.population)), max = s.traits.maxEnergy[everyone[0]];
+        everyone.forEach((i, k) => { s.growth[i] = 1; s.broodCooldown[i] = 1e6; s.energy[i] = max * (k < 3 ? 0.95 : 0.1); s.memes.fill(sharing, i * MEME_COUNT, (i + 1) * MEME_COUNT); });
+        const total = () => everyone.reduce((sum, i) => sum + s.energy[i], 0), before = total();
+        run(s, 40);
+        assert.ok(total() <= before, 'no energy from nothing');
+        return s.gifts;
+    };
+    assert.equal(share(0), 0);
+    assert.ok(share(0.9) > 0);
 });

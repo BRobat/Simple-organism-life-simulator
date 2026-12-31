@@ -33,6 +33,7 @@ The page only draws the snapshots it receives.
 | `genes.ts` | the genes, their trade-offs (`express`) and inheritance |
 | `simulation.ts` | behaviour, interactions, plants, soil, energy, births and deaths. The balance constants are at the top |
 | `disasters.ts` | volcanoes and meteorites: they change the heightmap, burn and spread ash |
+| `culture.ts` | memes: habits that are copied from others |
 | `items.ts` | stones, sticks and bones on the ground |
 | `grid.ts` | neighbour search |
 | `snapshot.ts` | packs the state for the GPU, picking, info about one critter |
@@ -72,6 +73,13 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - Stones lie in the mountains and at volcanoes, sticks fall from trees, bones are left by carcasses. They run out where they are used a lot, wear out and rot.
 - A stone takes away armor (animals and cacti), a stick reaches into trees, a bone hits harder.
 - What a critter knows is not inherited. It is found out by trying (`use`) or seen from a neighbour who is doing it (`think`).
+
+### Culture
+
+- With enough `brain` a critter carries memes: values from 0 to 1, like genes, that it copies from neighbours. Nobody is born with any.
+- `fierceness`, `caution` and `togetherness` bend an instinct, the more the bigger the brain. `sharing` feeds hungry friends, `restraint` spares plants, `planting` gives seeds a better start.
+- One meme is copied at a time, with small mistakes, and replaces an old one only when the other critter is better fed. Now and then somebody invents one.
+- `sign` is the colour of a painted band. Those with about the same colour are a people and hardly attack each other.
 
 ### Trade-offs
 

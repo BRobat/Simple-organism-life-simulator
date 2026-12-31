@@ -13,6 +13,7 @@ varying float vSelected;
 varying float vEffect;
 varying float vSick;
 varying float vPattern;
+varying float vSign;
 
 #include <common>
 #include <packing>
@@ -53,6 +54,13 @@ void main() {
         color = vec3(0.75, 0.7, 0.58);
     } else if (part == 3 || part == 5 || part == 7) {
         color = mix(skin, dark, 0.4);
+    }
+
+    // the sign of its people, painted around the chest and over the head
+    if (vSign > 0.5) {
+        vec3 paint = clamp(abs(fract(vSign + vec3(0.0, 0.667, 0.333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+        float band = part == 0 ? step(0.2, vLocal.z) * step(vLocal.z, 0.42) : part == 1 ? step(abs(vLocal.x), 0.16) * step(0.1, vLocal.y) : 0.0;
+        color = mix(color, paint * 0.75 + 0.04, band);
     }
 
     // the sick are pale, with purple spots

@@ -11,7 +11,7 @@ attribute vec4 aHeading;  // direction, hop phase
 attribute vec4 aColor;    // rgb, state bits
 attribute vec4 aTraits;   // swimming, armor, diet, photosynthesis
 attribute vec4 aBody;     // walking, climbing, attack, vision
-attribute vec4 aHands;    // how well it holds things, brain, how far it sits up, what it holds with 0.5 more while using it
+attribute vec4 aHands;    // colour of its sign plus 1 or 0 for none, brain, how far it sits up, what it holds with 0.5 more while using it
 attribute vec4 aLook;     // growth, fullness, individual number 0 to 1, activity. Corpses: freshness and what still shows
 
 uniform float uBlend;     // 0 at the previous snapshot, 1 at the current one
@@ -32,6 +32,7 @@ varying float vSelected;
 varying float vEffect;
 varying float vSick;
 varying float vPattern;
+varying float vSign;
 
 #ifndef SHADOW_PASS
 #include <common>
@@ -260,6 +261,7 @@ void main() {
     vSick = bit(state, 16.0);
     vEffect = floor(state / 32.0);
     vPattern = aLook.z;
+    vSign = aHands.x;
     gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
 
 #ifndef SHADOW_PASS
