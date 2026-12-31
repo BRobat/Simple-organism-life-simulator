@@ -3,12 +3,12 @@ import { Grid } from './grid.ts';
 /** Things that lie around and can be picked up. 0 is nothing. */
 export const Item = { STONE: 1, STICK: 2, BONE: 3, COAL: 4, ORE: 5, COPPER: 6 } as const;
 export const ITEMS = ['stone', 'stick', 'bone', 'coal', 'ore', 'copper'] as const;
-/** What a critter can know, one bit each. The first three are the use of a stone, a stick and a bone. */
-export const Skill = { FIRE: 8, MINING: 16, SMELTING: 32, MILLS: 64, STEAM: 128 } as const;
-export const SKILLS = 8;
+/** What a critter can know, one bit each. The first three are ways to use a thing, see Use. */
+export const Skill = { FIRE: 8, MINING: 16, SMELTING: 32, MILLS: 64, STEAM: 128, JOINING: 256 } as const;
+/** What a thing can be used for, which are the first three skills. */
+export const Use = { CRACK: 1, REACH: 2, HIT: 4 } as const;
+export const SKILLS = 9;
 export const ALL_SKILLS = (1 << SKILLS) - 1;
-/** Bit for the use of a stone, a stick or a bone. */
-export const bitOf = (kind: number) => 1 << (kind - 1);
 
 /** Floats per item for the renderer: place, and kind plus a number of its own from 0 to 1. */
 export const ITEM_STRIDE = 4;
@@ -19,7 +19,7 @@ const GRID_CELL = 0.6;
 export class Items {
     readonly capacity: number;
     count = 0;
-    /** How many there are of each kind, by Item. */
+    /** How many there are of each kind, by Item. What is joined counts as its head. */
     readonly counts = new Int32Array(ITEMS.length + 1);
     readonly ids: Int32Array;
     readonly x: Float32Array;
@@ -45,14 +45,14 @@ export class Items {
 
     /** Share of the room for one kind that is still free, 0 to 1. */
     room(kind: number): number {
-        return Math.max(0, 1 - this.counts[kind] / Math.max(1, Math.floor(this.capacity / ITEMS.length)));
+        return Math.max(0, 1 - this.counts[kind & 7] / Math.max(1, Math.floor(this.capacity / ITEMS.length)));
     }
 
     add(kind: number, x: number, y: number, z: number, life: number): boolean {
         if (this.room(kind) <= 0) return false;
         const id = this.free[this.capacity - 1 - this.count];
         this.ids[this.count++] = id;
-        this.counts[kind]++;
+        this.counts[kind & 7]++;
         this.kind[id] = kind;
         this.x[id] = x; this.y[id] = y; this.z[id] = z;
         this.left[id] = life;
@@ -62,7 +62,7 @@ export class Items {
     /** Removes the item at position k of `ids`. */
     removeAt(k: number): void {
         const id = this.ids[k];
-        this.counts[this.kind[id]]--;
+        this.counts[this.kind[id] & 7]--;
         this.kind[id] = 0;
         this.ids[k] = this.ids[--this.count];
         this.free[this.capacity - 1 - this.count] = id;

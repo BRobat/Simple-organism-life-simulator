@@ -84,6 +84,8 @@ void main() {
     // Hands are front legs that have better things to do than walk. On all fours one of them is lifted to hold something.
     float held = floor(aHands.w + 0.01);
     float full = step(0.5, held);
+    // see materials.ts
+    float haft = floor(held / 8.0 + 0.01), head = held - haft * 8.0;
     float rear = 0.95 * smoothstep(0.08, 0.9, aHands.z) * land * (1.0 - asleep) * (1.0 - 0.6 * feeding);
     float strike = step(0.25, aHands.w - held) * full * sin(uTime * 14.0) * 0.6;
     float headSize = 0.5 + 0.13 * baby + 0.07 * diet + 0.1 * aHands.y;
@@ -199,11 +201,15 @@ void main() {
     } else if (part >= 11) {
         // what it holds stands upright in its right front paw
         // coal (4) and ore (5) are lumps like a stone (1), and copper (6) sits on a stick (2)
-        float shown = part == 11 && held > 3.5 && held < 5.5 ? 1.0 : part == 12 && held > 5.5 ? 2.0 : held;
-        grow = step(abs(shown - float(part) + 10.0), 0.5);
+        // two things joined: the head sits on top of the other one
+        float slot = float(part) - 10.0;
+        bool lump = head > 3.5 && head < 5.5, onHead = lump ? slot == 1.0 : slot == head, onHaft = slot == haft || (slot == 1.0 && haft > 3.5 && haft < 5.5);
+        if (head > 5.5 && haft < 0.5 && slot == 2.0) onHaft = true;
+        grow = onHead || onHaft ? 1.0 : 0.0;
         float size = part == 11 ? 0.75 : part == 13 ? 1.15 : 1.5;
         mat3 tilt = turnX(rear + 0.35 + strike);
-        p = tilt * ((p - vec3(0.0, 0.2, 0.0)) * size);
+        vec3 top = onHead && haft > 0.5 && slot < 4.0 ? vec3(0.0, haft > 1.5 && haft < 3.5 ? 1.2 : 0.35, 0.0) : vec3(0.0);
+        p = tilt * ((p - vec3(0.0, 0.2, 0.0)) * size + top);
         n = tilt * n;
         p += turnX(armAngle(1.0, rear, full, strike, stride)) * turnZ(0.12) * vec3(0.0, -legLength * 0.9, 0.0)
             + vec3(body.x * 0.62, -body.y * 0.35, body.z * 0.5);
@@ -257,7 +263,7 @@ void main() {
     vLocal = position;
     vColor = aColor.rgb;
     vTraits = aTraits;
-    vPart = part == 11 && held > 3.5 ? held + 10.0 : aPart;
+    vPart = part == 11 && head > 3.5 && head < 5.5 ? head + 10.0 : aPart;
     vCorpse = corpse * (2.0 - aLook.y);
     vSelected = bit(state, 4.0);
     vSick = bit(state, 16.0);

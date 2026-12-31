@@ -5,7 +5,8 @@ import { M, MEME_COUNT, bend, copyMeme, inventMeme, reason, samePeople } from '.
 import { Feuds, WAR } from './war.ts';
 import type { MemeName } from './culture.ts';
 import { Grid } from './grid.ts';
-import { ALL_SKILLS, ITEMS, Item, Items, SKILLS, Skill, bitOf } from './items.ts';
+import { ALL_SKILLS, Item, Items, SKILLS, Skill, Use } from './items.ts';
+import { BURNS, EDGE, KINDS, LENGTH, RAW, TOUGH, blow, haftOf, headOf, isJoined, join, remains } from './materials.ts';
 import { MAX_FUEL, MAX_STONE, MAX_WOOD, Machine, Structures, houseFor } from './structures.ts';
 import { Noise } from './noise.ts';
 import { Random } from './random.ts';
@@ -124,10 +125,11 @@ const IMITATION = 0.3;         // chance per look at somebody who shows how
 const TELLING = 0.1;           // chance per look around that a neighbour explains something, among those with culture
 const SHOWING = 25;            // ticks a use can be seen
 const WEAR = 0.012;            // chance per blow that a tool breaks. Bites come every tick, and count for less
-const STONE_CRACKS = 0.7;      // share of the armor it takes away
-const EASY = 10;                // hitting with a bone is so obvious that it is found out this much faster
-const STICK_REACH = 0.7;
-const BONE_FORCE = 1;          // that much more damage
+const EASY = 10;                // hitting with a thing is so obvious that it is found out this much faster
+const SWAP = 1.2;              // times better something has to be to put down what is in the hand
+const DIGS = 0.45;             // how hard a thing has to be to dig ore with
+const NO_USE = 0.2;            // whoever holds something as bad as this for the job does not even try
+const JOIN_FOUND = 0.02;       // chance per try to find out how two things hold together
 
 // Huts, and shaping the land around them.
 const HUT_DENSITY = 0.3;       // most of them per unit of area
@@ -166,8 +168,6 @@ const MINE_COST = 0.5;         // energy per piece
 const MINE_RANGE = 2.6;        // from home
 const PIT = 0.05;              // how much deeper a pit gets with each piece
 const SMELT_FUEL = 12;
-const COPPER_LASTS = 8;        // times longer than a stone or a bone
-const COPPER_EDGE = 1.3;       // and that much better
 const LUMP_LIFE = 20000;
 const COPPER_LIFE = 80000;
 
@@ -217,6 +217,7 @@ const TORCH = 0.7;             // chance that a raider who can make fire burns t
 
 /** Ticks that a kind lies around, by Item. */
 const LIFE = [0, STONE_LIFE, STICK_LIFE, BONE_LIFE, LUMP_LIFE, LUMP_LIFE, COPPER_LIFE];
+const lifeOf = (kind: number) => isJoined(kind) ? Math.min(LIFE[headOf(kind)], LIFE[haftOf(kind)]) : LIFE[kind];
 
 /** Critters whose colors differ less than this are one species. */
 export const KIN_DISTANCE_SQ = 0.16 ** 2;
@@ -317,13 +318,13 @@ export class Simulation {
     readonly items: Items;
     /** What an animal has in its hands, see Item, and the uses it knows, one bit each. */
     readonly holding: Uint8Array;
-    readonly knows: Uint8Array;
+    readonly knows: Uint16Array;
     /** Tick at which it last used its tool, for others to see. */
     readonly usedAt: Int32Array;
     /** The item it is on its way to, or -1. */
     private readonly wanted: Int32Array;
     /** The skill it showed last, at `usedAt`. */
-    readonly shows: Uint8Array;
+    readonly shows: Uint16Array;
     /** The patch it goes to for ore or coal, or -1. */
     private readonly mine: Int32Array;
     /** Pieces of coal and ore left per patch of soil. */
@@ -369,6 +370,8 @@ export class Simulation {
     copied = 0;
     gifts = 0;
     planted = 0;
+    /** Tools put together out of two things. */
+    joined = 0;
     /** Of those, how many near a home. */
     fields = 0;
     /** Energy milked from living animals. */
@@ -376,7 +379,9 @@ export class Simulation {
     /** Uses found out alone, and seen from others. */
     discoveries = 0;
     lessons = 0;
-    private readonly worth = new Float32Array(ITEMS.length + 1);
+    private readonly worth = new Float32Array(KINDS);
+    /** Next to that, 1 for what it would rather join with what it holds than swap it for. */
+    private readonly joins = new Uint8Array(KINDS);
 
     /** Energy ripe in the fruit of a plant. */
     readonly ripe: Float32Array;
@@ -441,13 +446,13 @@ export class Simulation {
         this.targetUid = new Int32Array(n);
         this.mate = new Int32Array(n).fill(-1);
         this.meat = f(); this.corpseMeat = f(); this.corpseRadius = f(); this.corpseColor = f(n * 3); this.corpseBody = f(n * BODY_SHAPE);
-        this.holding = new Uint8Array(n); this.knows = new Uint8Array(n);
+        this.holding = new Uint8Array(n); this.knows = new Uint16Array(n);
         this.memes = new Float32Array(n * MEME_COUNT).fill(-1);
         this.home = new Int32Array(n).fill(-1); this.homeUid = new Int32Array(n);
         this.shelter = f(); this.guard = f();
         this.structures = new Structures(Math.ceil(HUT_DENSITY * 4 * Math.PI * settings.radius ** 2), settings.radius + this.terrain.ceiling + 0.1);
         this.usedAt = new Int32Array(n).fill(-SHOWING); this.wanted = new Int32Array(n).fill(-1);
-        this.shows = new Uint8Array(n); this.mine = new Int32Array(n).fill(-1);
+        this.shows = new Uint16Array(n); this.mine = new Int32Array(n).fill(-1);
         this.raid = new Int32Array(n).fill(-1); this.raidUid = new Int32Array(n); this.loot = new Float32Array(n); this.allies = new Uint8Array(n);
         this.items = new Items(Math.ceil(ITEM_DENSITY * 4 * Math.PI * settings.radius ** 2), settings.radius + this.terrain.ceiling + 0.1);
         this.seedWorth = f(); this.milks = new Uint8Array(n);
@@ -950,7 +955,7 @@ export class Simulation {
             const id = items.ids[k];
             this.terrain.heightAt(items.x[id], items.y[id], items.z[id]);
             const cell = this.terrain.cell;
-            const burnt = this.disasters.heat[cell] > BURNING && items.kind[id] !== Item.STONE && items.kind[id] < Item.ORE;
+            const burnt = this.disasters.heat[cell] > BURNING && BURNS[items.kind[id]] > 0;
             if ((items.left[id] -= 64) > 0 && !burnt) continue;
             if (items.kind[id] === Item.STICK) this.litterAt(cell, 4);
             items.removeAt(k);
@@ -992,10 +997,10 @@ export class Simulation {
     private judge(i: number): Float32Array {
         const t = this.traits, { worth } = this, curious = t.wits[i];
         const plants = t.plantGain[i], meat = t.meatGain[i], brave = this.genes[i * GENE_COUNT + G.aggression];
-        for (let kind = 1; kind <= 3; kind++) {
-            const use = kind === Item.STICK ? plants : kind === Item.STONE ? 0.5 * plants + 0.7 * meat : meat + 0.3 * brave;
-            worth[kind] = use * (this.knows[i] & bitOf(kind) ? 1 : 0.6 * curious);
-        }
+        const use = (skill: number) => this.knows[i] & skill ? 1 : 0.6 * curious, strength = this.might(i);
+        const cracks = (0.5 * plants + 0.7 * meat) * use(Use.CRACK) / 0.7, reaches = plants * use(Use.REACH) / 0.7, hits = (meat + 0.3 * brave) * use(Use.HIT);
+        const value = (kind: number) => cracks * EDGE[kind] + reaches * LENGTH[kind] + hits * blow(kind, strength), held = this.holding[i];
+        for (let kind = 1; kind < KINDS; kind++) worth[kind] = kind <= 3 || isJoined(kind) ? value(kind) : 0;
         const { structures: s } = this, home = this.keepHome(i), builds = this.habit(i, 'building'), fire = this.knows[i] & Skill.FIRE ? this.habit(i, 'fire') : 0;
         worth[Item.COAL] = home >= 0 && s.fuel[home] < MAX_FUEL - COAL_FUEL ? 1.5 * fire : 0;
         // at first only because it glitters
@@ -1006,6 +1011,15 @@ export class Simulation {
         if (builds > 0) {
             if (home < 0 || s.wood[home] < MAX_WOOD - 1) worth[Item.STICK] += builds;
             if (home >= 0 && s.stone[home] < MAX_STONE - 1) worth[Item.STONE] += builds;
+        }
+        if (held > 0) {
+            // with full hands only what is better than this counts, or what would make a better tool of it
+            const now = worth[held], able = isJoined(held) ? 0 : this.knows[i] & Skill.JOINING ? 1 : 0.5 * curious;
+            for (let kind = 1; kind < KINDS; kind++) {
+                const gain = able > 0 && kind <= RAW ? (value(join(held, kind)) - now) * able : 0;
+                worth[kind] = Math.max(0, gain, worth[kind] - now * SWAP);
+                this.joins[kind] = gain > 0 && gain >= worth[kind] ? 1 : 0;
+            }
         }
         return worth;
     }
@@ -1122,11 +1136,11 @@ export class Simulation {
         const taken = Math.min(s.store[goal], LOOT * this.traits.maxEnergy[i]);
         s.store[goal] -= taken;
         this.loot[i] = taken;
-        if (taken < RAID_WORTH / 2 && this.traits.grasp[i] > 0 && this.holding[i] !== Item.COPPER) {
+        if (taken < RAID_WORTH / 2 && this.traits.grasp[i] > 0 && this.holding[i] !== Item.COPPER && !isJoined(this.holding[i])) {
             // no food, so whatever burns
             const kind = s.fuel[goal] >= COAL_FUEL ? Item.COAL : s.fuel[goal] >= STICK_FUEL ? Item.STICK : 0;
             if (kind > 0) {
-                if (this.holding[i] > 0) this.drop(this.holding[i], i, LIFE[this.holding[i]]);
+                if (this.holding[i] > 0) this.drop(this.holding[i], i, lifeOf(this.holding[i]));
                 this.holding[i] = kind;
                 s.fuel[goal] -= kind === Item.COAL ? COAL_FUEL : STICK_FUEL;
             }
@@ -1177,7 +1191,7 @@ export class Simulation {
      */
     private digOre(i: number, home: number): number {
         const { structures: s, random, terrain, coal, ore } = this, tool = this.holding[i];
-        if (tool !== Item.STONE && tool !== Item.COPPER) return -1;
+        if (EDGE[tool] < DIGS) return -1;
         const habit = this.habit(i, 'mining'), here = this.patchOf[this.cell[i]];
         if ((this.knows[i] & Skill.MINING) === 0 || habit <= 0) return -1;
         // with copper in hand it digs for the others too
@@ -1195,15 +1209,16 @@ export class Simulation {
             return this.mine[i] = random.next() < habit ? goal : -1;
         }
         this.demonstrate(i, Skill.MINING);
-        if (random.next() >= MINE_CHANCE * habit * this.skill(i)) return -2;
+        if (random.next() >= MINE_CHANCE * habit * this.skill(i) * EDGE[tool] / 0.7 * (1 + 0.5 * LENGTH[tool])) return -2;
         const kind = wantsOre && ore[here] >= 1 ? Item.ORE : Item.COAL;
         (kind === Item.ORE ? ore : coal)[here]--;
         this.mined++;
         this.energy[i] = Math.max(0, this.energy[i] - MINE_COST);
         this.earth += terrain.dig(this.x[i], this.y[i], this.z[i], Math.max(0.04, this.height[i] - PIT), PIT);
-        if (tool === Item.COPPER) this.drop(kind, i, LUMP_LIFE);
+        // a good tool is not left behind for a lump
+        if (isJoined(tool) || tool === Item.COPPER) this.drop(kind, i, LUMP_LIFE);
         else {
-            this.drop(tool, i, STONE_LIFE);
+            this.drop(tool, i, lifeOf(tool));
             this.holding[i] = kind;
         }
         return -1;
@@ -1228,7 +1243,7 @@ export class Simulation {
             if (home < 0 || h < -0.4 || (s.x[home] - x) ** 2 + (s.y[home] - y) ** 2 + (s.z[home] - z) ** 2 > 1.1) return;
             target = Math.max(0.06, s.height[home]);
         }
-        const moved = terrain.dig(x, y, z, target, DIG_STEP);
+        const moved = terrain.dig(x, y, z, target, DIG_STEP * (1 + this.gets(i, Use.CRACK)));
         this.earth += moved;
         this.energy[i] = Math.max(0, this.energy[i] - moved * DIG_COST);
     }
@@ -1241,7 +1256,7 @@ export class Simulation {
     /** Learns something new, and takes a liking to it. */
     private learn(i: number, skill: number): void {
         this.knows[i] |= skill;
-        const meme = skill === Skill.FIRE ? M.fire : skill === Skill.MINING ? M.mining : skill >= Skill.MILLS ? M.industry : -1, o = i * MEME_COUNT + meme;
+        const meme = skill === Skill.FIRE ? M.fire : skill === Skill.MINING ? M.mining : skill === Skill.MILLS || skill === Skill.STEAM ? M.industry : -1, o = i * MEME_COUNT + meme;
         if (meme >= 0 && this.memes[o] < 0) this.memes[o] = 0.4 + 0.6 * this.random.next();
     }
 
@@ -1257,38 +1272,43 @@ export class Simulation {
         this.usedAt[i] = this.tick;
     }
 
-    /** Copper does the work of a stone and of a bone. */
-    private serves(i: number, kind: number): boolean {
-        return this.holding[i] === kind || (this.holding[i] === Item.COPPER && kind !== Item.STICK);
+    /** How heavy a thing it can swing with ease. */
+    private might(i: number): number {
+        return 0.3 + 0.6 * this.traits.mass[i];
     }
 
-    /** True when it holds this and knows what to do with it. */
-    private wields(i: number, kind: number): boolean {
-        return this.serves(i, kind) && (this.knows[i] & bitOf(kind)) !== 0;
+    /** What the thing it holds can do for this, whether it knows or not. */
+    private suits(i: number, use: number): number {
+        const kind = this.holding[i];
+        return kind === 0 ? 0 : use === Use.CRACK ? EDGE[kind] : use === Use.REACH ? LENGTH[kind] : blow(kind, this.might(i));
+    }
+
+    /** What it gets out of the thing it holds. */
+    private gets(i: number, use: number): number {
+        return this.holding[i] > 0 && (this.knows[i] & use) !== 0 ? this.suits(i, use) * this.skill(i) : 0;
     }
 
     /** A chance to use what it holds. `share` is how much this moment counts, from 0 to 1. Returns whether it helps. */
-    private use(i: number, kind: number, share: number): boolean {
-        if (!this.serves(i, kind)) return false;
+    private use(i: number, use: number, share: number): boolean {
+        if (this.suits(i, use) < NO_USE) return false;
         const { random } = this;
-        if ((this.knows[i] & bitOf(kind)) === 0) {
-            if (random.next() >= DISCOVERY * this.traits.wits[i] * share * (kind === Item.BONE ? EASY : 1)) return false;
-            this.discover(i, bitOf(kind));
+        if ((this.knows[i] & use) === 0) {
+            if (random.next() >= DISCOVERY * this.traits.wits[i] * share * (use === Use.HIT ? EASY : 1)) return false;
+            this.discover(i, use);
         }
-        this.demonstrate(i, bitOf(kind));
-        if (random.next() < WEAR * share / (this.holding[i] === Item.COPPER ? COPPER_LASTS : 1)) this.holding[i] = 0;
+        this.demonstrate(i, use);
+        if (random.next() < WEAR * share / TOUGH[this.holding[i]]) this.holding[i] = remains(this.holding[i]);
         return true;
     }
 
     /** How much of a tool's effect it gets out of it. */
     private skill(i: number): number {
-        return (0.4 + 0.6 * this.traits.grasp[i]) * (this.holding[i] === Item.COPPER ? COPPER_EDGE : 1);
+        return 0.4 + 0.6 * this.traits.grasp[i];
     }
 
     /** Armor that is left of j's against i. */
     private armorAgainst(i: number, j: number): number {
-        const armor = this.traits.armor[j];
-        return this.wields(i, Item.STONE) ? armor * (1 - STONE_CRACKS * this.skill(i)) : armor;
+        return this.traits.armor[j] * Math.max(0, 1 - this.gets(i, Use.CRACK));
     }
 
     /** True while the critter's target still exists. */
@@ -1311,7 +1331,7 @@ export class Simulation {
     /** Fighting strength right now: how hard it hits times how much it can take. Cached in `strength`. */
     private menace(i: number): number {
         const t = this.traits;
-        const armed = this.wields(i, Item.BONE) ? 1 + BONE_FORCE * this.skill(i) : 1;
+        const armed = 1 + this.gets(i, Use.HIT);
         return t.damage[i] * armed * this.growth[i] * this.hp[i] / (1.05 - t.armor[i]);
     }
 
@@ -1656,19 +1676,29 @@ export class Simulation {
             if (this.holding[i] > 0) {
                 // what turns out to be no use is dropped again
                 if (!this.keeps(i) && random.next() < 0.004) {
-                    this.drop(this.holding[i], i, LIFE[this.holding[i]]);
+                    this.drop(this.holding[i], i, lifeOf(this.holding[i]));
                     this.holding[i] = 0;
                 }
-            } else {
+            }
+            // full hands look for something better, or for a part that would make a better tool
+            const held = this.holding[i];
+            {
                 let item = this.wanted[i];
-                if (item < 0 && random.next() < 0.25) item = items.best(px, py, pz, ITEM_SIGHT, this.judge(i));
+                if (item < 0 && random.next() < (held === 0 ? 0.25 : 0.1)) item = items.best(px, py, pz, ITEM_SIGHT, this.judge(i));
                 if (item >= 0 && items.kind[item] === 0) item = -1;
                 this.wanted[i] = item;
                 if (item >= 0) {
                     const dx = items.x[item] - px, dy = items.y[item] - py, dz = items.z[item] - pz, d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-4;
                     if (d < size + 0.06) {
-                        this.holding[i] = items.kind[item];
-                        items.remove(item);
+                        // it may have changed its mind on the way
+                        const kind = items.kind[item], still = held === 0 || this.judge(i)[kind] > 0, joins = held > 0 && this.joins[kind] === 1;
+                        if (joins && (this.knows[i] & Skill.JOINING) === 0 && random.next() < JOIN_FOUND * t.wits[i]) this.discover(i, Skill.JOINING);
+                        if (still && (!joins || this.knows[i] & Skill.JOINING)) {
+                            items.remove(item);
+                            if (joins) { this.joined++; this.demonstrate(i, Skill.JOINING); }
+                            else if (held > 0) this.drop(held, i, lifeOf(held));
+                            this.holding[i] = joins ? join(held, kind) : kind;
+                        }
                         this.wanted[i] = -1;
                     } else if (d > ITEM_SIGHT * 1.3 || random.next() < 0.01) {
                         this.wanted[i] = -1;
@@ -1708,7 +1738,8 @@ export class Simulation {
         if (kind === Item.COAL) return home >= 0 && fuel[home] <= MAX_FUEL - COAL_FUEL;
         if (kind === Item.STONE && this.mines(i)) return true;
         if (kind === Item.ORE) return home >= 0 && fuel[home] >= SMELT_FUEL;
-        return (this.knows[i] & bitOf(kind)) !== 0 || (home >= 0 && this.habit(i, 'building') > 0);
+        if ([Use.CRACK, Use.REACH, Use.HIT].some((use) => (this.knows[i] & use) !== 0 && this.suits(i, use) >= NO_USE)) return true;
+        return (home >= 0 && this.habit(i, 'building') > 0);
     }
 
     /** The most rewarding plant in sight, or -1. */
@@ -1758,7 +1789,7 @@ export class Simulation {
     private withinReach(i: number, j: number): number {
         const t = this.traits, tall = t.tall[j] * this.growth[j];
         const reach = (2.6 + t.upright[i]) * t.radius[i] * this.growth[i] + 0.35 * (t.maxSlope[i] - 0.3) + 0.08 * t.grasp[i]
-            + (this.wields(i, Item.STICK) ? STICK_REACH * this.skill(i) : 0);
+            + this.gets(i, Use.REACH);
         return reach >= tall ? 1 : Math.max(0.04, (reach / tall) ** 2);
     }
 
@@ -1903,8 +1934,9 @@ export class Simulation {
         this.show(j, Effect.HURT);
         const social = this.temper(j, G.social, 'togetherness');
         // kin around the victim get in the way
-        if (t.armor[j] > 0.2) this.use(i, Item.STONE, 1);
-        const force = this.use(i, Item.BONE, 1) ? 1 + BONE_FORCE * this.skill(i) : 1;
+        if (t.armor[j] > 0.2) this.use(i, Use.CRACK, 1);
+        const force = 1 + this.gets(i, Use.HIT);
+        this.use(i, Use.HIT, 1);
         const damage = t.damage[i] * force * this.growth[i] * (1 - this.armorAgainst(i, j)) * (1 - 0.6 * this.guard[j]) / (1 + 0.1 * social * Math.min(8, this.kin[j]));
         this.hp[j] -= damage;
         this.alarm[j] = ALARM_TICKS;
@@ -1947,8 +1979,11 @@ export class Simulation {
         }
         // what is too high or too hard makes it try things
         if (this.holding[i] > 0) {
-            if (t.armor[j] > 0.2) this.use(i, Item.STONE, 0.1);
-            if (t.tall[j] * this.growth[j] > 2.6 * t.radius[i] * this.growth[i]) this.use(i, Item.STICK, 0.1);
+            if (t.armor[j] > 0.2) this.use(i, Use.CRACK, 0.1);
+            if (t.tall[j] * this.growth[j] > 2.6 * t.radius[i] * this.growth[i]) this.use(i, Use.REACH, 0.1);
+            // an edge takes more wood off a tree than paws do
+            const edge = this.gets(i, Use.CRACK);
+            if (edge > 0 && t.tall[j] * this.growth[j] > 0.25 && this.random.next() < BREAKS_OFF * 2 * edge * this.habit(i, 'building')) this.drop(Item.STICK, i, STICK_LIFE);
         } else if (t.tall[j] * this.growth[j] > 0.25 && t.grasp[i] > 0 && this.random.next() < BREAKS_OFF * this.habit(i, 'building')) {
             this.holding[i] = Item.STICK;
         }
@@ -2241,7 +2276,7 @@ export class Simulation {
         } else {
             this.deaths[cause]++;
             this.leaveBody(i);
-            if (this.holding[i] > 0) this.drop(this.holding[i], i, LIFE[this.holding[i]]);
+            if (this.holding[i] > 0) this.drop(this.holding[i], i, lifeOf(this.holding[i]));
         }
         this.uid[i] = 0;
         this.alive[k] = this.alive[--this.population];

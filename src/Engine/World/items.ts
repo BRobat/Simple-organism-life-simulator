@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { ITEM_STRIDE } from '../Simulation/items.ts'
+import { haftOf, headOf } from '../Simulation/materials.ts'
 import { axe, bone, stick, stone } from './critter-geometry.ts'
 
 /** Everything that lies on the ground, one instanced draw call each. */
@@ -17,7 +18,7 @@ export default class GroundItems {
         ]
         this.meshes = kinds.map(({ geometry, color, size }) => {
             geometry.scale(size, size, size)
-            const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshLambertMaterial({ color, flatShading: true }), room)
+            const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshLambertMaterial({ color, flatShading: true }), room * 2)
             mesh.count = 0
             mesh.frustumCulled = false
             mesh.castShadow = mesh.receiveShadow = true
@@ -28,7 +29,7 @@ export default class GroundItems {
 
     set(items: Float32Array): void {
         const counts = this.meshes.map(() => 0)
-        const matrix = new THREE.Matrix4(), place = new THREE.Vector3(), up = new THREE.Vector3()
+        const matrix = new THREE.Matrix4(), offset = new THREE.Matrix4(), place = new THREE.Vector3(), up = new THREE.Vector3()
         const turn = new THREE.Quaternion(), spin = new THREE.Quaternion(), size = new THREE.Vector3(), y = new THREE.Vector3(0, 1, 0)
         for (let o = 0; o < items.length; o += ITEM_STRIDE) {
             const kind = Math.floor(items[o + 3]), own = items[o + 3] - kind
@@ -36,7 +37,13 @@ export default class GroundItems {
             up.copy(place).normalize()
             turn.setFromUnitVectors(y, up).multiply(spin.setFromAxisAngle(y, own * Math.PI * 2))
             matrix.compose(place, turn, size.setScalar(0.75 + 0.5 * (own * 7 % 1)))
-            this.meshes[kind - 1].setMatrixAt(counts[kind - 1]++, matrix)
+            const head = headOf(kind) - 1, haft = haftOf(kind) - 1
+            if (haft >= 0) {
+                this.meshes[haft].setMatrixAt(counts[haft]++, matrix)
+                // the head lies at the far end of the other one
+                matrix.multiply(offset.makeTranslation(-0.1, 0.01, 0))
+            }
+            this.meshes[head].setMatrixAt(counts[head]++, matrix)
         }
         this.meshes.forEach((mesh, k) => {
             mesh.count = counts[k]

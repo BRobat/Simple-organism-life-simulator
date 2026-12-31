@@ -72,7 +72,9 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - `hands` lets a critter hold one thing, `brain` lets it find out what the thing is for. Hands are the front legs, and fins and armor make them clumsy.
 - `upright` is walking on the hind legs. It frees the hands, sees further and reaches higher, but is slower, climbs worse and shows the belly. Hands are only good with it, so the two tend to evolve together.
 - Stones lie in the mountains and at volcanoes, sticks fall from trees, bones are left by carcasses. They run out where they are used a lot, wear out and rot.
-- A stone takes away armor (animals and cacti), a stick reaches into trees, a bone hits harder.
+- Nothing says what a thing is for. Every material has a hardness, a weight, a length and a toughness (`materials.ts`), and these decide how well it cuts, reaches and hits. So a stone cracks armor, a stick reaches into trees and a bone makes a good club, and each does the other jobs a little too.
+- Two things can be joined, if somebody finds out how. An edge on a handle cuts better, a weight on a long arm hits harder, two sticks reach further. Too heavy a tool is hard to swing for the small. The weakest part breaks first, and the rest stays in the hand. There is no list of recipes: 21 pairs are possible, most of them useless.
+- A cutting edge also takes wood off trees, digs, and moves earth.
 - What a critter knows is not inherited. It is found out by trying (`use`) or seen from a neighbour who is doing it (`think`).
 
 ### Culture

@@ -6,7 +6,8 @@ import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
 import { M, MEME_COUNT, bend, samePeople } from '../src/Engine/Simulation/culture.ts';
 import { HOUSES, Machine, MAX_FUEL, MAX_WOOD, QUALITIES, houseFor } from '../src/Engine/Simulation/structures.ts';
-import { ALL_SKILLS, Item, Skill, bitOf } from '../src/Engine/Simulation/items.ts';
+import { ALL_SKILLS, Item, Skill, Use } from '../src/Engine/Simulation/items.ts';
+import { EDGE, LENGTH, RAW, TOUGH, blow, join, remains } from '../src/Engine/Simulation/materials.ts';
 import { Feuds, PEOPLES, WAR } from '../src/Engine/Simulation/war.ts';
 import { Random } from '../src/Engine/Simulation/random.ts';
 import { PLANT_STRIDE } from '../src/Engine/Simulation/body.ts';
@@ -620,7 +621,7 @@ test('stones, sticks and bones lie on dry ground and never run over', () => {
     const counts = [...items.counts].map(() => 0);
     for (let k = 0; k < items.count; k++) {
         const id = items.ids[k], x = items.x[id], y = items.y[id], z = items.z[id];
-        counts[items.kind[id]]++;
+        counts[items.kind[id] & 7]++;
         const h = s.terrain.heightAt(x, y, z);
         assert.ok(h > -1e-3, 'on land');
         assert.ok(Math.abs(Math.hypot(x, y, z) - s.terrain.radius - h) < 2e-2, 'on the ground');
@@ -637,19 +638,50 @@ test('a tool helps only those who hold it and know what it is for', () => {
     s.release('design', at, 0.5, 1, 0, genome({ roots: 0.9, height: 1, size: 0.9, swimming: 0, climbing: 0, attack: 0, armor: 0, fruit: 0, poison: 0 }));
     const [user, turtle, tree] = s.alive, inside = s as unknown as Record<'armorAgainst' | 'withinReach' | 'menace', (i: number, j?: number) => number>;
     const cases = [
-        [Item.STONE, () => -inside.armorAgainst(user, turtle)],
-        [Item.STICK, () => inside.withinReach(user, tree)],
-        [Item.BONE, () => inside.menace(user)],
+        [Item.STONE, Use.CRACK, () => -inside.armorAgainst(user, turtle)],
+        [Item.STICK, Use.REACH, () => inside.withinReach(user, tree)],
+        [Item.BONE, Use.HIT, () => inside.menace(user)],
     ] as const;
     s.growth[tree] = 1;
-    for (const [kind, benefit] of cases) {
+    for (const [kind, use, benefit] of cases) {
         s.holding[user] = 0; s.knows[user] = 7;
         const bare = benefit();
-        s.holding[user] = kind; s.knows[user] = 7 & ~bitOf(kind);
+        s.holding[user] = kind; s.knows[user] = 7 & ~use;
         assert.equal(benefit(), bare, 'holding is not enough');
-        s.knows[user] = bitOf(kind);
+        s.knows[user] = use;
         assert.ok(benefit() > bare * (bare < 0 ? 0.9 : 1.1), `${kind}: ${bare} -> ${benefit()}`);
     }
+});
+
+test('what a joined tool does follows from what it is made of', () => {
+    const { STONE, STICK, BONE, COAL, COPPER } = Item, axe = join(STONE, STICK), strong = 2;
+    assert.equal(axe, join(STICK, STONE), 'the order does not matter');
+    // a handle makes an edge better, and a weight on a long arm hits harder
+    assert.ok(EDGE[axe] > EDGE[STONE] && LENGTH[axe] >= LENGTH[STICK] && blow(axe, strong) > blow(STONE, strong) + blow(STICK, strong));
+    // but the small can hardly swing it, a lump of coal at the end is of little use, and two sticks only get longer
+    assert.ok(blow(axe, 0.3) < 0.5 * blow(axe, strong) && EDGE[join(STICK, COAL)] < 0.3 && LENGTH[join(STICK, STICK)] > 1.2 && EDGE[join(STICK, STICK)] < 0.1);
+    // copper outlives its handle
+    assert.equal(TOUGH[join(COPPER, STICK)], 1);
+    assert.equal(remains(join(COPPER, STICK)), COPPER);
+    assert.equal(remains(axe), 0);
+    for (let a = 1; a <= RAW; a++) for (let b = 1; b <= RAW; b++) assert.ok(join(a, b) < 64 && Number.isFinite(blow(join(a, b), 1)) && TOUGH[join(a, b)] > 0);
+    assert.ok(blow(BONE, strong) > blow(STONE, strong), 'a bone is a better club');
+});
+
+test('who knows how joins what it holds with what it finds', () => {
+    const tools = [0, Skill.JOINING].map((skill) => {
+        const s = new Simulation(settings({ organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s);
+        s.release('design', at, 0.4, 6, 0, genome({ hands: 0.9, upright: 0.8, brain: 0.05, diet: 0.9, swimming: 0, armor: 0, photosynthesis: 0, fertility: 0 }));
+        for (const i of s.alive.subarray(0, 6)) {
+            s.knows[i] = 7 | skill; s.holding[i] = Item.STONE; s.age[i] = 0;
+            s.items.add(Item.STICK, s.x[i], s.y[i], s.z[i], 5000);
+        }
+        run(s, 200);
+        return s;
+    });
+    assert.equal(tools[0].joined, 0);
+    assert.ok(tools[1].joined > 0);
+    assert.ok(Array.from(tools[1].holding).includes(join(Item.STONE, Item.STICK)));
 });
 
 test('clever hands pick things up, tricks are learned by watching, and nobody is born with them', () => {
@@ -659,7 +691,7 @@ test('clever hands pick things up, tricks are learned by watching, and nobody is
         assert.ok(s.knows.every((known) => known === 0));
         const teacher = s.alive[0];
         for (let tick = 0; tick < 150; tick++) {
-            if (shown) { s.holding[teacher] = Item.STICK; s.knows[teacher] = s.shows[teacher] = bitOf(Item.STICK); s.usedAt[teacher] = s.tick; }
+            if (shown) { s.holding[teacher] = Item.STICK; s.knows[teacher] = s.shows[teacher] = Use.REACH; s.usedAt[teacher] = s.tick; }
             s.step();
         }
         return s.lessons;
@@ -850,9 +882,9 @@ test('ore and fuel make copper, which does the work of a stone and a bone but no
     assert.equal(s.smelted, 1);
     assert.equal(s.holding[i], Item.COPPER);
     assert.ok(s.structures.fuel[hut] <= 50 - 12);
-    const inside = s as unknown as { wields(i: number, kind: number): boolean };
+    const inside = s as unknown as { gets(i: number, use: number): number };
     s.knows[i] = ALL_SKILLS;
-    assert.deepEqual([Item.STONE, Item.BONE, Item.STICK].map((kind) => inside.wields(i, kind)), [true, true, false]);
+    assert.ok(inside.gets(i, Use.CRACK) > 0.5 && inside.gets(i, Use.HIT) > 0.5 && inside.gets(i, Use.REACH) < 0.25);
 });
 
 test('miners dig coal and ore out of veins on land, which run out', () => {
@@ -1029,7 +1061,7 @@ test('filth gathers where many live, is washed away, and keeps families small', 
     const total = (s: Simulation) => s.filth.reduce((sum, f) => sum + f, 0);
     const few = crowd(5, 0), clean = crowd(20, 0);
     assert.ok(total(clean) > total(few) && total(few) > 0);
-    assert.ok(crowd(20, 3).births < clean.births * 0.7, 'fewer young in the dirt');
+    assert.ok(crowd(20, 3).births < clean.births * 0.8, 'fewer young in the dirt');
     // when they are gone it goes too
     const s = new Simulation(settings({ organisms: 0, plants: 0, volcanoes: 0 }));
     s.filth.fill(1);

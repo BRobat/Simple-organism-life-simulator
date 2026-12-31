@@ -4,6 +4,7 @@ The aim is a full civilization that grows by itself: nobody scripts it, it can f
 
 ## Rules for every step
 
+- **Possible, not forced.** General rules decide what works, never a line that says who may do what.
 - **It has to pay.** Whatever is new costs energy and gives something back in some places and not in others. If everyone or nobody ends up doing it, the balance is wrong.
 - **Bodies come from genes, ways of life from memes, skills from watching.** No critter is born knowing anything.
 - **Energy is never made up.** It comes from the sun, and is stored in bodies, food, wood and coal.
@@ -21,10 +22,12 @@ The aim is a full civilization that grows by itself: nobody scripts it, it can f
 6. First industry: windmills that water the land, steam engines, smoke
    And first wars: grudges between peoples, raids on stores, houses burnt down
 
+7. Farming and herding as habits: seeds carried home, milk, hunters driven off. Fire does not clear land yet
+   And tools that do what their materials allow, joined out of two things
+
 ## Next
 
-7. **Farming and herding.** Fields around houses, sown with the seeds of the best plants, watered and manured. Plants bred that way change, and so do animals kept for meat. Fire clears the land.
-8. **Crafts.** Houses that are workshops: kiln, smithy, weaver. Critters that are good at one thing do that and live off the stores of the others. Pots keep food, baskets carry more than one thing, tin and copper make bronze.
+8. **Crafts.** Shaping things: flaking a stone makes it sharper and lighter, fire hardens clay and wood. More materials with the same few properties: clay, hide, fibre, tin. Houses that are workshops: kiln, smithy, weaver. Critters that are good at one thing do that and live off the stores of the others. Pots keep food, baskets carry more than one thing, tin and copper make bronze.
 9. **Trade and roads.** Goods go from where there are many to where there are few. Feet wear paths, paths become roads, and those are faster. Boats cross the sea.
 10. **Towns.** Buildings that belong to everybody: storehouse, well, wall, meeting place. Leaders who are followed because it went well for those who did. Rules on sharing and on punishing those who cheat.
 11. **More war and peace.** Grudges, wars and raids are there. Still missing: borders, alliances between peoples with similar signs, tribute, refugees who bring their skills along.
@@ -35,5 +38,5 @@ The aim is a full civilization that grows by itself: nobody scripts it, it can f
 
 - **History.** A timeline of what happened: first fire, first copper, villages founded and lost, wars. Needed from step 10 at the latest.
 - **Saved planets and saved designs.** Now both are gone when the page reloads.
-- **Meat eaters.** They nearly die out on some planets, mostly small ones. They should stay a danger that villages have to deal with.
+- **Meat eaters.** Jaws and a frugal body keep them going in most places. They should stay a danger that villages have to deal with.
 - **Balance over hours.** So far only tested for about half an hour at a time.

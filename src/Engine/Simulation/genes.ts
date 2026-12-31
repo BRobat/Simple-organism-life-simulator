@@ -143,15 +143,15 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
         swim,
         maxSlope: 0.3 + 1.7 * grip * (1 - 0.25 * upright),
         // meat eaters have the jaws for it
-        damage: (1.5 + 24 * attack) * (0.5 + 0.8 * size) * (1 + 0.7 * diet ** 2),
+        damage: (1.5 + 24 * attack) * (0.5 + 0.8 * size) * (1 + 0.35 * diet ** 2),
         armor: 0.8 * shell * (1 - 0.25 * upright),
         vision: Math.min(MAX_VISION, (0.4 + (MAX_VISION - 0.4) * eyes) * (1 + 0.25 * upright)),
         photoGain: leaves * (1 - 0.6 * shell) * (1 - 0.4 * attack) * (1 - 0.5 * diet),
-        plantGain: (1 - diet) ** 1.4 * (1 - 0.5 * attack) * (1 - 0.7 * leaves),
-        meatGain: diet ** 1.4 * (1 - 0.95 * leaves),
+        plantGain: (1 - diet) ** 1.5 * (1 - 0.5 * attack) * (1 - 0.7 * leaves),
+        meatGain: diet ** 1.5 * (1 - 0.95 * leaves),
         pace,
         // and they can wait for the next meal
-        upkeep: (1 - 0.25 * diet ** 2) * mass ** HEAT_LOSS * pace * (0.4 + 0.45 * speed + 0.3 * swimming + 0.3 * climbing + 0.4 * attack
+        upkeep: (1 - 0.15 * diet ** 2) * mass ** HEAT_LOSS * pace * (0.4 + 0.45 * speed + 0.3 * swimming + 0.3 * climbing + 0.4 * attack
             + 0.35 * shell + 0.2 * eyes + 0.2 * leaves + 0.35 * immunity + 0.1 * hands + 0.25 * brain),
         resistance: immunity,
         appetite: mass ** 0.75 * pace,

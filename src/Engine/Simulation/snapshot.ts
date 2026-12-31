@@ -1,6 +1,7 @@
 import { M, MEMES, MEME_COUNT } from './culture.ts';
 import { PEOPLES } from './war.ts';
 import { Item, SKILLS } from './items.ts';
+import { headOf, isJoined } from './materials.ts';
 import { HOUSES } from './structures.ts';
 import type { House } from './structures.ts';
 import { G, GENE_COUNT, GENES } from './genes.ts';
@@ -63,6 +64,9 @@ export interface Stats {
     copied: number;
     gifts: number;
     planted: number;
+    /** Tools made of two things, ever and in use. */
+    joined: number;
+    joinedHeld: number;
     fields: number;
     milked: number;
     /** Animals that hold something, and how many know each skill: the use of a stone, a stick and a bone, fire, mining, smelting, mills and steam. */
@@ -159,7 +163,7 @@ export class SnapshotWriter {
         const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
         const { previous, phase, seen } = this;
         let filth = 0;
-        let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0, holding = 0, atHome = 0, inStore = 0, fires = 0, fuel = 0, copper = 0;
+        let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0, holding = 0, atHome = 0, inStore = 0, fires = 0, fuel = 0, copper = 0, joinedHeld = 0;
         const houses = HOUSES.map(() => 0), machines = [0, 0, 0];
         for (let k = 0; k < s.structures.count; k++) {
             const id = s.structures.ids[k];
@@ -224,7 +228,8 @@ export class SnapshotWriter {
             filth += s.filth[s.patchOf[s.cell[i]]];
             if (s.shelter[i] > 0) atHome++;
             if (s.holding[i] > 0) holding++;
-            if (s.holding[i] === Item.COPPER) copper++;
+            if (headOf(s.holding[i]) === Item.COPPER) copper++;
+            if (isJoined(s.holding[i])) joinedHeld++;
             for (let kind = 0; kind < SKILLS; kind++) knowing[kind] += s.knows[i] >> kind & 1;
             if (s.sick[i] > 0) sick++;
             o += STRIDE;
@@ -259,7 +264,7 @@ export class SnapshotWriter {
                 peoples, customs: customs.map((sum, m) => carriers[m] ? sum / carriers[m] : 0), carriers,
                 filth: filth / Math.max(1, s.animals), wars: s.feuds.wars(peoples), fallen: s.fallen, raids: s.raids, razed: s.razed,
                 huts: s.structures.count, houses, atHome, inStore, earth: s.earth,
-                ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted, fields: s.fields, milked: s.milked,
+                ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted, joined: s.joined, joinedHeld, fields: s.fields, milked: s.milked,
                 holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: Array.from(s.items.counts.subarray(1)),
                 fires, fuel, burntDown: s.burntDown, mills: machines[1], engines: machines[2], smog: s.smog, mined: s.mined, smelted: s.smelted, copper,
                 sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.disasters.eruptions, impacts: s.disasters.impacts,

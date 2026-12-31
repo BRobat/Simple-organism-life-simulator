@@ -1,0 +1,60 @@
+import { ITEMS } from './items.ts';
+
+/**
+ * What things are made of. Nothing here says what a thing is for: what it does follows from these numbers,
+ * and from those of whatever it is joined with.
+ */
+interface Material {
+    /** How well it cuts and cracks, 0 to 1. */
+    hard: number;
+    heavy: number;
+    long: number;
+    /** How long it lasts compared to a stone. */
+    tough: number;
+    burns: boolean;
+}
+
+// by Item, from 1
+const MATERIALS: (Material | null)[] = [
+    null,
+    { hard: 0.7, heavy: 0.7, long: 0, tough: 1, burns: false },     // stone
+    { hard: 0.05, heavy: 0.2, long: 0.7, tough: 1, burns: true },   // stick
+    { hard: 0.15, heavy: 0.5, long: 0.5, tough: 1, burns: true },   // bone
+    { hard: 0.1, heavy: 0.3, long: 0, tough: 0.2, burns: true },    // coal
+    { hard: 0.5, heavy: 0.9, long: 0, tough: 0.6, burns: false },   // ore
+    { hard: 0.9, heavy: 0.9, long: 0.2, tough: 8, burns: false },   // copper
+];
+
+/** Two things joined are a number of their own: the harder one, the head, in the lower three bits, and the other one above. */
+export const KINDS = 64;
+export const headOf = (kind: number) => kind & 7;
+export const haftOf = (kind: number) => kind >> 3;
+export const isJoined = (kind: number) => kind > 7;
+export const join = (a: number, b: number) => MATERIALS[a]!.hard >= MATERIALS[b]!.hard ? a | b << 3 : b | a << 3;
+
+const table = (of: (parts: Material[]) => number) => Float32Array.from({ length: KINDS }, (_, kind) => {
+    const parts = [headOf(kind), haftOf(kind)].filter((part) => part > 0).map((part) => MATERIALS[part]);
+    return headOf(kind) > 0 && parts.every((part) => part) ? of(parts as Material[]) : 0;
+});
+const sum = (parts: Material[], key: 'heavy' | 'long') => parts.reduce((total, part) => total + part[key], 0);
+
+export const LENGTH = table((parts) => sum(parts, 'long'));
+export const WEIGHT = table((parts) => sum(parts, 'heavy'));
+/** An edge on a long handle comes down harder. */
+export const EDGE = table((parts) => parts[0].hard * (parts.length > 1 ? 1 + 0.4 * parts[1].long : 1));
+/** The weakest part decides. */
+export const TOUGH = table((parts) => Math.min(...parts.map((part) => part.tough)));
+export const BURNS = table((parts) => parts.some((part) => part.burns) ? 1 : 0);
+
+/** How much harder a blow with it is than with bare paws. What is too heavy for its owner is hard to swing. */
+export const blow = (kind: number, strength: number) =>
+    1.74 * WEIGHT[kind] * (0.4 + 1.5 * LENGTH[kind]) * Math.min(1, strength / (WEIGHT[kind] + 1e-6));
+
+/** What is left when it breaks: the part that lasts longer, or nothing. */
+export function remains(kind: number): number {
+    if (!isJoined(kind)) return 0;
+    const head = headOf(kind), haft = haftOf(kind);
+    return MATERIALS[head]!.tough > MATERIALS[haft]!.tough ? head : MATERIALS[head]!.tough < MATERIALS[haft]!.tough ? haft : 0;
+}
+
+export const RAW = ITEMS.length;
