@@ -1056,7 +1056,7 @@ test('traders swap what both houses have too much of, and take to it', () => {
     const { s, huts: [ours, theirs], live } = neighbours({ trading: 1 }), h = s.structures;
     h.pots[ours] = 4; h.stone[ours] = 0;
     h.pots[theirs] = 0; h.stone[theirs] = 9;
-    live(6000, () => s.trades > 0 && h.stone[ours] > 0);
+    live(6000, () => s.trades > 0 && h.stone[ours] > 0 && h.pots[theirs] > 0);
     assert.ok(s.trades > 0, 'a bargain');
     assert.ok(h.pots[theirs] > 0 && h.stone[ours] > 0, 'both sides got something');
     assert.ok(h.pots[ours] + h.pots[theirs] <= 4 && h.stone[ours] + h.stone[theirs] <= 9, 'nothing comes out of nowhere');
