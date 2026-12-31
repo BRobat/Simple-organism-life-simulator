@@ -1,0 +1,35 @@
+import type { SimulationSettings } from './simulation.ts';
+import type { DisasterState } from './disasters.ts';
+import type { Release } from './genes.ts';
+import type { CritterInfo, Stats } from './snapshot.ts';
+import type { Brush, TerrainData, Vec3 } from './terrain.ts';
+
+export type ToWorker =
+    | { type: 'start'; settings: SimulationSettings; speed: number }
+    | { type: 'speed'; speed: number }
+    /** A brush dab, see Terrain.sculpt(). Places are directions of length 1. */
+    | { type: 'sculpt'; brush: Brush; at: Vec3; size: number; amount: number; target: number }
+    | { type: 'disaster'; kind: DisasterState['kind']; at: Vec3; size: number }
+    | { type: 'release'; kind: Release; at: Vec3; size: number; count: number }
+    | { type: 'pick'; origin: Vec3; direction: Vec3 }
+    /** While on, a relative is selected when the selected critter dies. */
+    | { type: 'follow'; on: boolean }
+    /** Hands a drawn buffer back for reuse. */
+    | { type: 'recycle'; buffer: ArrayBuffer };
+
+export type FromWorker =
+    | { type: 'terrain'; terrain: TerrainData; capacity: number }
+    | { type: 'vegetation'; vegetation: Uint8Array; heat: Uint8Array }
+    /** The ground has moved. */
+    | { type: 'heights'; heights: Float32Array }
+    | {
+        type: 'snapshot';
+        buffer: ArrayBuffer;
+        count: number;
+        sunAngle: number;
+        stats: Stats;
+        disasters: DisasterState[];
+        /** Ticks per second actually reached. */
+        rate: number;
+        selected?: CritterInfo;
+    };

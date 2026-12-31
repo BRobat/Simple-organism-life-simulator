@@ -1,166 +1,294 @@
-
 import Engine from './Engine/engine.ts'
+import { generateName } from './Engine/Utils/name-generator.ts'
 
-const experience = new Engine(document.querySelector('canvas.webgl'))
+const engine = new Engine(document.querySelector('canvas.webgl'))
+const byId = (id) => document.getElementById(id)
 
+const show = (id, visible) => { byId(id).hidden = !visible }
+byId('showInfoAction').addEventListener('click', () => { show('basicInfo', true); show('restartBox', false) })
+byId('closeInfoAction').addEventListener('click', () => show('basicInfo', false))
+byId('showRestartBox').addEventListener('click', () => { show('restartBox', true); show('basicInfo', false) })
+byId('closeRestartAction').addEventListener('click', () => show('restartBox', false))
+// on small screens the numbers would cover the planet
+if (window.innerWidth < 720) byId('infoBox').open = false
 
-const dudeInfo = document.getElementById('dudeInfo')
-const infoBox = document.getElementById('infoBox')
-const restartBox = document.getElementById('restartBox')
-const showRestartBox = document.getElementById('showRestartBox')
-const restartAction = document.getElementById('restartAction')
-const orbitAction = document.getElementById('orbitAction')
-const closeInfoAction = document.getElementById('closeInfoAction')
-const closeRestartAction = document.getElementById('closeRestartAction')
-const basicInfo = document.getElementById('basicInfo')
-
-const noOrganismsInput = document.getElementById('noOrganismsInput')
-const noRocksInput = document.getElementById('noRocksInput')
-const planetSizeInput = document.getElementById('planetSizeInput')
-const gravityInput = document.getElementById('gravityInput')
-
-const noOrganismsValue = document.getElementById('noOrganismsValue')
-const noRocksValue = document.getElementById('noRocksValue')
-const planetSizeValue = document.getElementById('planetSizeValue')
-const gravityValue = document.getElementById('gravityValue')
-
-let isOrbiting = false;
-
-// infoBox.style.display = 'none';
-
-restartBox.style.display = 'none';
-
-
-orbitAction.addEventListener('click', () => {
-    experience.toggleOrbit()
-    isOrbiting = !isOrbiting
-    orbitAction.innerText = isOrbiting ? 'Stop orbiting' : 'Start orbiting'
+const press = (button, pressed) => button.setAttribute('aria-pressed', pressed)
+byId('orbitAction').addEventListener('click', () => {
+    engine.camera.orbiting = !engine.camera.orbiting
+    press(byId('orbitAction'), engine.camera.orbiting)
 })
 
-closeInfoAction.addEventListener('click', () => {
-    basicInfo.style.display = 'none';
-})
+// --- Tools ---
 
-closeRestartAction.addEventListener('click', () => {
-    restartBox.style.display = 'none';
-})
-
-showRestartBox.addEventListener('click', () => {
-    restartBox.style.display = 'block';
-})
-
-noOrganismsInput.addEventListener('change', () => {
-    noOrganismsValue.innerText = noOrganismsInput.value;
-})
-noRocksInput.addEventListener('change', () => {
-    noRocksValue.innerText = noRocksInput.value;
-})
-planetSizeInput.addEventListener('change', () => {
-    planetSizeValue.innerText = planetSizeInput.value;
-})
-gravityInput.addEventListener('change', () => {
-    gravityValue.innerText = gravityInput.value;
-})
-
-restartAction.addEventListener('click', () => {
-    experience.resetSimulation(noOrganismsInput.value,noRocksInput.value,planetSizeInput.value,gravityInput.value)
-})
-
-
-
-
-// fill info-box element with experience data
-
-const info = [
-
-    // Time related
-    {
-        name: 'FPS',
-        value: 0
-    },
-    {
-        name: 'Time',
-        value: 0
-    },
-
-    // Simulation related
-    {
-        name: 'Simulation size',
-        value: 0
-    },
-
-    // break
-    {
-        name: ' --- ',
-        value: 0
-    },
-
-
-    // Dude related
-    {
-        name: 'Name',
-        value: 0
-    },
-    {
-        name: 'Health',
-        value: 0
-    },
-    {
-        name: 'Energy',
-        value: 0
-    },
-    {
-        name: 'Jump Cost',
-        value: 0
-    },
-    {
-        name: 'Attack Strength',
-        value: 0
-    }
+const touch = window.matchMedia('(pointer: coarse)').matches
+const BRUSH_HINT = touch ? 'drag (two fingers move the view)' : 'hold and drag (arrow keys move the view, right button turns it)'
+const CLICK = touch ? 'Tap' : 'Click'
+const TOOLS = [
+    { tool: 'look', label: 'Look' },
+    { tool: 'spawn', label: 'Spawn', hint: `${CLICK} land or sea to release critters` },
+    { tool: 'volcano', label: 'Volcano', danger: true, hint: `${CLICK} where it should erupt`, divide: true },
+    { tool: 'meteorite', label: 'Meteorite', danger: true, hint: `${CLICK} where it should hit` },
+    { tool: 'raise', label: 'Raise', hint: `Raise the ground: ${BRUSH_HINT}`, divide: true },
+    { tool: 'lower', label: 'Lower', hint: `Lower the ground: ${BRUSH_HINT}` },
+    { tool: 'smooth', label: 'Smooth', hint: `Smooth the ground: ${BRUSH_HINT}` },
+    { tool: 'level', label: 'Level', hint: `Level to where you start: ${BRUSH_HINT}` },
 ]
 
-const createDiv = (name, value) => {
-    var newDiv = document.createElement('div');
-    newDiv.textContent = `${name}: ${typeof value == "string" ? value : Math.floor(value)}`; // You can set any property or child elements here
-    dudeInfo.appendChild(newDiv);
+const toolButtons = new Map()
+const useTool = (tool) => {
+    const { hint } = TOOLS.find((entry) => entry.tool === tool)
+    engine.tools.use(tool)
+    toolButtons.forEach((button, name) => press(button, name === tool))
+    show('toolOptions', Boolean(hint))
+    show('strengthBox', engine.tools.isBrush)
+    show('releases', tool === 'spawn')
+    show('countBox', tool === 'spawn')
+    byId('toolHint').textContent = hint ?? ''
+}
+for (const { tool, label, danger, divide } of TOOLS) {
+    if (divide) byId('toolbar').append(Object.assign(document.createElement('div'), { className: 'divider' }))
+    const button = document.createElement('button')
+    button.className = danger ? 'link danger' : 'link'
+    button.textContent = label
+    button.addEventListener('click', () => useTool(tool))
+    byId('toolbar').append(button)
+    toolButtons.set(tool, button)
+}
+// Everyone released with one click is one family, except for the mixed ones
+const RELEASES = { mixed: 'Mixed', sunFeeders: 'Sun feeders', plantEaters: 'Plant eaters', meatEaters: 'Meat eaters', copies: 'Copies' }
+const releaseButtons = new Map()
+const useRelease = (kind) => {
+    engine.tools.release = kind
+    releaseButtons.forEach((button, name) => press(button, name === kind))
+}
+for (const [kind, label] of Object.entries(RELEASES)) {
+    const button = document.createElement('button')
+    button.className = 'link'
+    button.textContent = label
+    button.addEventListener('click', () => useRelease(kind))
+    byId('releases').append(button)
+    releaseButtons.set(kind, button)
+}
+useRelease('mixed')
+/** Copies need a living critter to copy: the selected one. */
+const updateCopies = (name) => {
+    const button = releaseButtons.get('copies')
+    button.hidden = !name
+    button.textContent = `Copies of ${name}`
+    if (!name && engine.tools.release === 'copies') useRelease('mixed')
 }
 
-function toUppercase(s) {
-    return s.charAt(0).toUpperCase() + s.slice(1);
+useTool('look')
+window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { useTool('look'); engine.world.follow(false) }
+    if (event.key === 'f' && !(event.target instanceof HTMLInputElement) && !event.ctrlKey && !event.metaKey) toggleFollow()
+})
+
+byId('sizeInput').addEventListener('input', (event) => {
+    engine.tools.size = Number(event.target.value)
+    byId('sizeValue').textContent = engine.tools.size.toFixed(1)
+})
+byId('countInput').addEventListener('input', (event) => {
+    engine.tools.count = Number(event.target.value)
+    byId('countValue').textContent = event.target.value
+})
+byId('strengthInput').addEventListener('input', (event) => {
+    engine.tools.strength = Number(event.target.value) / 100
+    byId('strengthValue').textContent = `${event.target.value}%`
+})
+
+byId('speedInput').addEventListener('input', (event) => {
+    const speed = Number(event.target.value)
+    engine.world.setSpeed(speed)
+    byId('speedValue').innerText = speed === 0 ? 'paused' : `${speed}x`
+})
+
+// drawing shadows takes about as long as drawing the rest
+byId('shadowsInput').addEventListener('change', (event) => { engine.world.light.sun.castShadow = event.target.checked })
+
+// --- Restart settings ---
+
+const SETTINGS = [
+    { key: 'organisms', label: 'number of organisms', min: 0, max: 20000, step: 100 },
+    { key: 'maxPopulation', label: 'population limit', min: 1000, max: 20000, step: 1000 },
+    { key: 'radius', label: 'size of planet', min: 4, max: 30, step: 1 },
+    { key: 'water', label: 'water', min: 0, max: 100, step: 5, scale: 100, unit: '%' },
+    { key: 'mountains', label: 'mountains', min: 0, max: 2, step: 0.1 },
+    { key: 'gravity', label: 'gravity factor', min: 0.3, max: 2, step: 0.1 },
+    { key: 'disease', label: 'disease', min: 0, max: 5, step: 0.5 },
+    { key: 'volcanoes', label: 'volcanoes', min: 0, max: 5, step: 0.5 },
+]
+
+const inputs = {}
+const addSetting = (id, label, input) => {
+    const box = document.createElement('div')
+    box.className = 'inputs-box'
+    const name = document.createElement('label')
+    name.textContent = label
+    name.htmlFor = input.id = id
+    box.append(name, input)
+    byId('settings').append(box)
+    return box
 }
+
+for (const { key, label, min, max, step, scale = 1, unit = '' } of SETTINGS) {
+    const input = document.createElement('input')
+    Object.assign(input, { type: 'range', min, max, step })
+    input.value = engine.world.settings[key] * scale
+    const value = document.createElement('label')
+    const update = () => { value.textContent = input.value + unit }
+    input.addEventListener('input', update)
+    update()
+    addSetting(`${key}Input`, label, input).append(value)
+    inputs[key] = () => Number(input.value) / scale
+}
+
+const seedInput = document.createElement('input')
+Object.assign(seedInput, { type: 'number', min: 0, step: 1, value: engine.world.settings.seed })
+const randomSeed = document.createElement('label')
+const randomSeedInput = document.createElement('input')
+randomSeedInput.type = 'checkbox'
+randomSeedInput.checked = true
+randomSeed.append(randomSeedInput, ' new seed every time')
+addSetting('seedInput', 'seed', seedInput).append(randomSeed)
+seedInput.addEventListener('input', () => { randomSeedInput.checked = false })
+
+byId('restartAction').addEventListener('click', () => {
+    if (randomSeedInput.checked) seedInput.value = Math.floor(Math.random() * 1e6)
+    const settings = Object.fromEntries(Object.entries(inputs).map(([key, read]) => [key, read()]))
+    settings.seed = Math.floor(Number(seedInput.value)) || 0
+    settings.maxPopulation = Math.max(settings.maxPopulation, settings.organisms)
+    engine.resetSimulation(settings)
+    // an empty planet is waiting for life
+    useTool(settings.organisms === 0 ? 'spawn' : 'look')
+    show('restartBox', false)
+})
+
+// --- Live info ---
+
+const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting']
+const HIDDEN_GENES = ['red', 'green', 'blue']
+const readable = (name) => name.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)
+
+const row = (name, value) => {
+    const element = document.createElement('div')
+    element.className = 'info-row'
+    const label = document.createElement('span')
+    label.textContent = name
+    if (value instanceof Element) {
+        element.append(label, value)
+    } else {
+        const text = document.createElement('span')
+        text.textContent = value
+        element.append(label, text)
+    }
+    return element
+}
+
+const title = (text) => {
+    const element = document.createElement('h3')
+    element.textContent = text
+    return element
+}
+
+const bar = (share) => {
+    const element = document.createElement('div')
+    element.className = 'gene-bar'
+    const fill = document.createElement('div')
+    fill.style.width = `${Math.round(share * 100)}%`
+    element.append(fill)
+    return element
+}
+
+const worldRows = () => {
+    const { stats, rate, settings } = engine.world
+    if (!stats) return []
+    const deaths = Object.entries(stats.deaths).filter(([, count]) => count > 0)
+    return [
+        row('FPS', Math.round(engine.time.currentFPS)),
+        row('Ticks per second', Math.round(rate)),
+        row('Seed', settings.seed),
+        title('Life'),
+        row('sun feeders', stats.sunFeeders),
+        row('plant eaters', stats.grazers),
+        row('meat eaters', stats.meatEaters),
+        row('in water', stats.swimming),
+        row('sick', stats.sick),
+        row('eruptions', stats.eruptions),
+        row('meteorites', stats.impacts),
+        row('born', stats.births),
+        ...(deaths.length ? [title('Deaths')] : []),
+        ...deaths.map(([cause, count]) => row(readable(cause), count)),
+    ]
+}
+
+const critterRows = (critter) => {
+    const { genes, traits } = critter
+    return [
+        row('is', ACTIVITIES[critter.activity] + (critter.sick ? ', sick' : '')),
+        row('health', `${Math.round(critter.hp)} / ${Math.round(traits.maxHp * critter.growth)}`),
+        row('energy', `${Math.round(critter.energy)} / ${Math.round(traits.maxEnergy)}`),
+        row('age', `${Math.round(critter.age / traits.lifespan * 100)}%`),
+        row('generation', critter.generation),
+        title('Genes'),
+        ...Object.entries(genes).filter(([gene]) => !HIDDEN_GENES.includes(gene)).map(([gene, value]) => row(readable(gene), bar(value))),
+    ]
+}
+
+// --- Following ---
+
+const toggleFollow = () => { engine.world.follow(!engine.world.following); updateFollow() }
+byId('followAction').addEventListener('click', toggleFollow)
+byId('stopFollowAction').addEventListener('click', toggleFollow)
+
+const nameOf = ({ genes }) => {
+    const name = generateName(genes.red, genes.green, genes.blue)
+    return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
+let followedUid = 0, followedName = '', note = '', noteUntil = 0
+const say = (text) => { note = text; noteUntil = performance.now() + 4000 }
+engine.world.onSuccession = (critter) => {
+    // a closed panel stays closed when the next one takes over
+    if (closed === followedUid) closed = critter.uid
+    followedUid = critter.uid
+    say(`It died. Following another ${followedName}`)
+}
+engine.world.onExtinction = () => say(`The last ${followedName} died`)
+const updateFollow = () => {
+    const { following, selected } = engine.world
+    if (following && selected) {
+        // the name drifts with the genes, so it is taken from the one followed now
+        followedUid = selected.uid
+        followedName = nameOf(selected)
+    }
+    const noted = performance.now() < noteUntil
+    press(byId('followAction'), following)
+    byId('followAction').textContent = following ? 'Following' : 'Follow'
+    show('stopFollowAction', following)
+    show('followBox', following || noted)
+    byId('followText').textContent = noted ? note : `Following ${followedName}`
+}
+
+/** Uid of the critter whose panel was closed. It stays closed until another one is clicked. */
+let closed = 0
+byId('closeCritterAction').addEventListener('click', () => {
+    closed = engine.world.selected?.uid ?? 0
+    show('critterBox', false)
+})
 
 setInterval(() => {
-    const parameters = experience.getDudeParameters();
-    const time = experience.getTime();
-    const simulationInfo = experience.getSimulationInfo();
+    const { stats, selected } = engine.world
+    byId('population').textContent = !stats ? 'Growing a planet...'
+        : stats.population === 0 ? (Object.values(stats.deaths).some(Boolean) ? 'Everyone died' : 'No critters yet') : `${stats.population.toLocaleString('en-US')} critters`
+    byId('worldInfo').replaceChildren(...worldRows())
 
-
-
-
-    dudeInfo.innerHTML = '';
-
-    info[0].value = time.currentFPS
-    info[1].value = time.elapsed / 1000;
-    // info[2].value = simulationInfo.numberOfDudes;
-    if (parameters.name) {
-        info[3].value = "---"
-        info[4].value = toUppercase(parameters.name);
-        info[5].value = parameters.hp ? Math.floor(parameters.hp) + ' / ' + Math.floor(parameters.maxHp) : '';
-        info[6].value = parameters.energy ? Math.floor(parameters.energy) + ' / ' + Math.floor(parameters.maxEnergy) : '';
-        info[7].value = parameters.jumpCost;
-        info[8].value = parameters.attackStrength;
-    } else {
-        info[3].value = '';
-        info[4].value = '';
-        info[5].value = '';
-        info[6].value = '';
-        info[7].value = '';
-        info[8].value = '';
-    }
-
-    info.forEach((info) => {
-        if (info.value) {
-            createDiv(info.name, info.value);
-        }
-    })
+    updateFollow()
+    const visible = selected !== undefined && selected.uid !== closed
+    show('critterBox', visible)
+    if (!visible) return updateCopies()
+    const name = nameOf(selected)
+    byId('critterName').textContent = name
+    updateCopies(name)
+    byId('critterInfo').replaceChildren(...critterRows(selected))
 }, 300)

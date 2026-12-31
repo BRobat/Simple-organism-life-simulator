@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import Sizes from './Utils/sizes.ts';
 import Engine from './engine.ts';
 import Camera from './camera.ts';
+import { smoothShadows } from './World/soft-shadows.ts';
 
 export default class EngineRenderer{
     engine: Engine;
@@ -28,11 +29,12 @@ export default class EngineRenderer{
         if (!this.instance) {
             return;
         }
-        this.instance.toneMapping = THREE.CineonToneMapping
-        this.instance.toneMappingExposure = 1.75
+        smoothShadows()
         this.instance.shadowMap.enabled = true
         this.instance.shadowMap.type = THREE.PCFSoftShadowMap
-        this.instance.setClearColor('#211d20')
+        this.instance.toneMapping = THREE.CineonToneMapping
+        this.instance.toneMappingExposure = 1.75
+        this.instance.setClearColor('#0b0d12')
         this.instance.setSize(this.sizes.width, this.sizes.height)
         this.instance.setPixelRatio(this.sizes.pixelRatio)
     }

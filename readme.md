@@ -3,16 +3,60 @@
 you can check it here: https://bartrobat.com/sols
 
 ## Setup
-Download [Node.js](https://nodejs.org/en/download/).
+Download [Node.js](https://nodejs.org/en/download/) (22 or newer to run the tests).
 Run this followed commands:
 
 ``` bash
 # Install dependencies (only the first time)
 npm install
 
-# Run the local server at localhost:8080
+# Run the local server at localhost:5173
 npm run dev
 
 # Build for production in the dist/ directory
 npm run build
+
+# Check types, run the tests, measure tick times
+npm run typecheck
+npm test
+npm run bench
 ```
+
+## How it works
+
+The simulation (`src/Engine/Simulation`) runs in a Web Worker and knows nothing about rendering, so it also runs in Node.
+The page only draws the snapshots it receives.
+
+| File | What is in it |
+| --- | --- |
+| `terrain.ts` | procedural heightmap on a cube-sphere, sea level, how fertile each cell is, terrain brushes |
+| `genes.ts` | the genes, their trade-offs (`express`) and inheritance |
+| `simulation.ts` | behaviour, interactions, energy, births and deaths. The balance constants are at the top |
+| `disasters.ts` | volcanoes and meteorites: they change the heightmap, burn and spread ash |
+| `grid.ts` | neighbour search |
+| `snapshot.ts` | packs the state for the GPU, picking, info about one critter |
+| `worker.ts`, `protocol.ts` | the loop, and the messages between worker and page |
+
+Critters are two instanced draw calls (`World/critters.ts`): a detailed model near the camera and a simple one far away.
+Both contain every body part a critter can have (`World/critter-geometry.ts`), and `shaders/critter/vertex.glsl` shapes and
+poses them from the traits (`Simulation/body.ts`). They walk continuously; the hopping is only an animation there.
+
+The sun's shadow map (`World/light.ts`) only covers the ground in view. `World/soft-shadows.ts` smooths its edges.
+
+The camera (`rig.ts`, `camera.ts`) hangs on an arm fixed to a point on the ground, so moving slides that point over the planet
+and turning, tilting and zooming go around it. When it follows a critter, the critter is that point. If the critter dies,
+the worker selects a relative (`successor` in `snapshot.ts`), and the camera glides over.
+
+### Trade-offs
+
+- `speed`, `swimming`, `climbing`, `attack`, `armor`, `vision` and `photosynthesis` share one body budget.
+- Some work directly against each other: fins ruin climbing and walking, armor is slow, sinks and shades leaves, leaves slow you down and spoil digestion.
+- `diet` goes from plants to meat, and being in between is worse than the average of both.
+- `size` wins fights and light, but needs more food. Tiny bodies lose heat, so they get less out of what they eat.
+- `lifespan` slows everything down: eating, moving, growing, the next brood. `fertility` gives more but smaller offspring and a shorter life.
+- `immunity` protects from disease but has to be fed all the time.
+- Living close together is safer from hunters, and is how diseases spread. They pass between relatives four times as easily as between strangers.
+- Everything built costs upkeep.
+
+The balance only shows over a long run. `npm run evolve` simulates a full hour (108,000 ticks) and prints who lives off
+what and where the genes go. `npm run evolve -- <seed> <ticks> <radius>` changes the run.

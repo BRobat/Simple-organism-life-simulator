@@ -1,144 +1,256 @@
 import * as THREE from 'three'
-import Engine from '../engine.ts'
+import { Heightmap, faceDirection } from '../Simulation/terrain.ts'
+import type { TerrainData } from '../Simulation/terrain.ts'
+import { groundNormal } from './ground-normal.ts'
+import type { DisasterState } from '../Simulation/disasters.ts'
 
 import atmosphereVertexShader from '../shaders/atmosphere/vertex.glsl'
 import atmosphereFragmentShader from '../shaders/atmosphere/fragment.glsl'
 
-import planetVertexShader from '../shaders/planet/vertex.glsl'
-import planetFragmentShader from '../shaders/planet/fragment.glsl'
+const SAND = new THREE.Color('#c9b27a')
+const SOIL = new THREE.Color('#8a6a45')
+const ROCK = new THREE.Color('#6d6a68')
+const SNOW = new THREE.Color('#f2f6fa')
+const ABYSS = new THREE.Color('#0c1c30')
 
+/** Ash clouds drawn at once. */
+const CLOUDS = 4
+
+const clamp = THREE.MathUtils.clamp
+const smoothstep = THREE.MathUtils.smoothstep
+
+/** Terrain, sea and atmosphere, built from the simulation's heightmap. */
 export default class Planet {
-    engine: Engine;
-    scene: THREE.Scene;
-    geometry: THREE.IcosahedronGeometry;
-    material: THREE.ShaderMaterial | THREE.MeshStandardMaterial;
-    mesh: THREE.Mesh;
-    texture: any;
+    group = new THREE.Group()
+    readonly map: Heightmap
+    private geometry: THREE.BufferGeometry
+    private resolution: number
+    private ash = { value: Array.from({ length: CLOUDS }, () => new THREE.Vector4(0, 1, 0, 0)) }
+    private atmosphereMaterial: THREE.ShaderMaterial
 
-    atmosphereGeometry: THREE.IcosahedronGeometry;
-    atmosphereMaterial: THREE.ShaderMaterial;
-    atmosphereMesh: THREE.Mesh
-    radius: number;
+    constructor(scene: THREE.Scene, terrain: TerrainData) {
+        this.map = new Heightmap(terrain)
+        this.resolution = terrain.resolution
+        this.geometry = this.createGeometry(terrain)
+        const ground = new THREE.Mesh(this.geometry, this.createGroundMaterial())
+        ground.castShadow = ground.receiveShadow = true
+        this.group.add(ground)
 
-    colorVector: THREE.Color;
+        const tint = new THREE.Color(Math.random() / 12, Math.random() / 4 + 0.1, Math.random() / 4 + 0.25)
+        const sea = new THREE.Mesh(
+            new THREE.IcosahedronGeometry(terrain.radius, 40),
+            new THREE.MeshStandardMaterial({
+                color: tint.clone().multiplyScalar(1.6), transparent: true, opacity: 0.62, roughness: 0.3, metalness: 0.1,
+            }),
+        )
+        sea.receiveShadow = true
+        this.group.add(sea)
 
-    constructor(radius: number, texture: any) {
-        this.texture = texture;
-        this.engine = new Engine();
-        this.scene = this.engine.scene;
-        this.radius = radius;
-
-        this.colorVector = new THREE.Color(Math.random()/12,Math.random()/2,Math.random()/2)
-
-        this.geometry = this.setGeometry();
-        this.material = this.setMaterial();
-        this.mesh = this.setMesh();
-        // this.mesh.scale.z = 1.5;
-
-        this.atmosphereGeometry = this.setAtmosphereGeometry();
-        this.atmosphereMaterial = this.setAtmosphereMaterial();
-        this.atmosphereMesh = this.setAtmosphereMesh();
-
-        this.mesh.castShadow = true;
-
-
-
-    }
-
-    setGeometry(): THREE.IcosahedronGeometry {
-        return new THREE.IcosahedronGeometry(this.radius, 6);
-    }
-
-    setAtmosphereGeometry(): THREE.IcosahedronGeometry {
-        return new THREE.IcosahedronGeometry(this.radius + 0.5 + Math.random()/2, 24);
-    }
-
-    setMaterial(): THREE.ShaderMaterial | THREE.MeshStandardMaterial {
-
-        const material2 = new THREE.MeshStandardMaterial({ color: new THREE.Color(this.colorVector.r,this.colorVector.g+0.2,this.colorVector.b+0.2), flatShading: true, wireframe: false });
-        
-        material2.onBeforeCompile = (shader) => {
-            // shader.uniforms.uSunDirection = new THREE.Uniform(new THREE.Vector3(0, 0, 1));
-            // shader.uniforms.uAtmosphereDayColor = new THREE.Uniform(new THREE.Color("#333"));
-            // shader.uniforms.uAtmosphereTwilightColor = new THREE.Uniform(new THREE.Color("#0aa"));
-            // shader.uniforms.uDayColor = new THREE.Uniform(new THREE.Color("#245"));
-            // shader.uniforms.uNightColor = new THREE.Uniform(new THREE.Color("#122"));
-
-        }
-
-
-
-
-
-
-
-        const material = new THREE.ShaderMaterial({
-            vertexShader: planetVertexShader,
-            fragmentShader: planetFragmentShader,
-            visible: true,
-            uniforms:
-            {
-                uSunDirection: new THREE.Uniform(new THREE.Vector3(0, 0, 1)),
-                uAtmosphereDayColor: new THREE.Uniform(new THREE.Color("#333")),
-                uAtmosphereTwilightColor: new THREE.Uniform(new THREE.Color("#0aa")),
-                uDayColor: new THREE.Uniform(new THREE.Color("#3ba")),
-                uNightColor: new THREE.Uniform(new THREE.Color("#122")),
-            }
-        })
-
-        material.defaultAttributeValues = { 'color': [1, 1, 1] }
-
-        material2.map = this.texture;
-        if (material2.map) {
-            material2.map.repeat = new THREE.Vector2(1,1);
-            material2.map.wrapS = THREE.RepeatWrapping;
-            material2.map.wrapT = THREE.RepeatWrapping;
-            // material2.map.anisotropy = 16;
-
-            material2.map.magFilter = THREE.LinearFilter;
-
-            // material2.map.offset = new THREE.Vector2(0, -0.8);
-        }
-
-        return material2;
-    }
-
-    setAtmosphereMaterial(): THREE.ShaderMaterial {
-        const material = new THREE.ShaderMaterial({
+        this.atmosphereMaterial = new THREE.ShaderMaterial({
             vertexShader: atmosphereVertexShader,
             fragmentShader: atmosphereFragmentShader,
             side: THREE.BackSide,
             transparent: true,
-            visible: true,
+            depthWrite: false,
             uniforms: {
-                uSunDirection: new THREE.Uniform(new THREE.Vector3(0, 0, 1)),
-                uAtmosphereTwilightColor: new THREE.Uniform(new THREE.Color(this.colorVector.r,this.colorVector.g+0.5,this.colorVector.b+0.5)),
-                uAtmosphereDayColor: new THREE.Uniform(new THREE.Color(this.colorVector.r,this.colorVector.g,this.colorVector.b+0.3))
+                uSunDirection: new THREE.Uniform(new THREE.Vector3(1, 0, 0)),
+                uAtmosphereTwilightColor: new THREE.Uniform(new THREE.Color(tint.r, tint.g + 0.4, tint.b + 0.4)),
+                uAtmosphereDayColor: new THREE.Uniform(new THREE.Color(tint.r, tint.g, tint.b + 0.3)),
+            },
+        })
+        this.group.add(new THREE.Mesh(new THREE.IcosahedronGeometry(terrain.radius * 1.16, 24), this.atmosphereMaterial))
 
+        scene.add(this.group)
+    }
+
+    private createGeometry(terrain: TerrainData): THREE.BufferGeometry {
+        const n = terrain.resolution, side = n + 1, count = 6 * side * side
+        const index = new Uint32Array(6 * n * n * 6)
+        const geometry = new THREE.BufferGeometry()
+        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
+        geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
+        geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
+        geometry.setAttribute('aVegetation', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
+        geometry.setAttribute('aHeat', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
+
+        let v = 0, k = 0
+        for (let face = 0; face < 6; face++) {
+            for (let b = 0; b <= n; b++) {
+                for (let a = 0; a <= n; a++, v++) {
+                    this.shapeVertex(geometry, face, a, b, v)
+                    if (a < n && b < n) {
+                        // same diagonal as Terrain.heightAt; odd faces are mirrored, so they wind the other way
+                        const p = v, q = v + 1, s = v + side, t = v + side + 1
+                        index.set(face & 1 ? [p, s, q, q, s, t] : [p, q, s, q, t, s], k)
+                        k += 6
+                    }
+                }
             }
         }
-        )
 
-        return material;
+        for (v = 0; v < count; v++) this.shadeVertex(geometry, v)
+
+        geometry.setIndex(new THREE.BufferAttribute(index, 1))
+        return geometry
     }
 
-    setMesh(): THREE.Mesh {
-        const mesh = new THREE.Mesh(this.geometry, this.material)
-        mesh.receiveShadow = true;
-        this.scene.add(mesh);
-        return mesh;
+    /** Position and ground color of one vertex, from the heights around it. */
+    private shapeVertex(geometry: THREE.BufferGeometry, face: number, a: number, b: number, v: number): void {
+        const { heights, radius, resolution: n } = this.map, side = n + 1
+        const direction = [0, 0, 0], color = new THREE.Color()
+        faceDirection(face, 2 * a / n - 1, 2 * b / n - 1, direction)
+        const h = heights[v], r = radius + h
+        ;(geometry.getAttribute('position') as THREE.BufferAttribute).setXYZ(v, direction[0] * r, direction[1] * r, direction[2] * r)
+
+        const dh = heights[a < n ? v + 1 : v - 1] - h
+        const dv = heights[b < n ? v + side : v - side] - h
+        const slope = Math.sqrt(dh * dh + dv * dv) / (radius * Math.PI / 2 / n)
+        const relief = Math.sqrt(radius / 12)
+        if (h < 0) {
+            color.copy(SAND).lerp(ABYSS, clamp(-h / relief / 0.8, 0, 1))
+        } else {
+            color.copy(SAND).lerp(SOIL, smoothstep(h / relief, 0.01, 0.06)).lerp(ROCK, smoothstep(slope, 0.5, 1))
+            const cold = smoothstep(Math.abs(direction[1]), 0.8, 1) + smoothstep(h / relief, 0.75, 1.1)
+            color.lerp(SNOW, clamp(cold, 0, 1) * (1 - 0.6 * smoothstep(slope, 0.9, 1.6)))
+        }
+        ;(geometry.getAttribute('color') as THREE.BufferAttribute).setXYZ(v, color.r, color.g, color.b)
     }
 
-    setAtmosphereMesh() {
-        const mesh = new THREE.Mesh(this.atmosphereGeometry, this.atmosphereMaterial)
-        mesh.receiveShadow = false;
-        this.scene.add(mesh);
-        return mesh;
+    /** Which way the ground faces around one vertex, so that light changes smoothly from one triangle to the next. */
+    private shadeVertex(geometry: THREE.BufferGeometry, v: number): void {
+        const normal = groundNormal(this.map, v)
+        ;(geometry.getAttribute('normal') as THREE.BufferAttribute).setXYZ(v, normal[0], normal[1], normal[2])
     }
 
-    update(sunDirection: THREE.Vector3): void {
-        this.atmosphereMaterial.uniforms["uSunDirection"].value = sunDirection;
-        // this.material.uniforms["uSunDirection"].value = new THREE.Vector3(Math.cos(phi), 0, Math.sin(phi));
+    /** Applies a changed heightmap. Only touches what has moved. */
+    setHeights(heights: Float32Array): void {
+        const n = this.resolution, old = this.map.heights
+        this.map.heights = heights
+        let first = heights.length, last = -1, atEdge = false
+        const side = n + 1, moved: number[] = []
+        for (let v = 0; v < heights.length; v++) {
+            if (heights[v] === old[v]) continue
+            if (v < first) first = v
+            last = v
+            const inFace = v % (side * side), a = inFace % side, b = Math.floor(inFace / side)
+            this.shapeVertex(this.geometry, Math.floor(v / (side * side)), a, b, v)
+            moved.push(v)
+            if (Math.min(a, b) < 2 || Math.max(a, b) > n - 2) atEdge = true
+        }
+        if (last < 0) return
+        // the neighbours lean another way too, and at an edge some of those belong to another face of the cube
+        const leaning = new Set<number>()
+        for (const v of moved) {
+            for (const near of [v, v - 1, v + 1, v - side, v + side]) if (near >= 0 && near < heights.length) leaning.add(near)
+        }
+        if (atEdge) {
+            for (let v = 0; v < heights.length; v++) {
+                const inFace = v % (side * side), a = inFace % side, b = Math.floor(inFace / side)
+                if (a === 0 || b === 0 || a === n || b === n) leaning.add(v)
+            }
+        }
+        for (const v of leaning) this.shadeVertex(this.geometry, v)
+        const normals = this.geometry.getAttribute('normal') as THREE.BufferAttribute
+        const from = atEdge ? 0 : Math.max(0, first - side), to = atEdge ? heights.length - 1 : Math.min(heights.length - 1, last + side)
+        normals.addUpdateRange(from * 3, (to - from + 1) * 3)
+        normals.needsUpdate = true
+        for (const name of ['position', 'color']) {
+            const attribute = this.geometry.getAttribute(name) as THREE.BufferAttribute
+            attribute.addUpdateRange(first * 3, (last - first + 1) * 3)
+            attribute.needsUpdate = true
+        }
     }
 
+    /** Direction, of length 1, to where a ray meets the ground or the sea. */
+    hit(ray: THREE.Ray): THREE.Vector3 | undefined {
+        const { map } = this, point = new THREE.Vector3()
+        const above = (t: number) => {
+            ray.at(t, point)
+            return point.length() - map.radius - Math.max(0, map.heightAt(point.x, point.y, point.z))
+        }
+        // walk along the ray, and close in once it has gone under
+        const middle = -ray.origin.dot(ray.direction)
+        const step = map.radius / 150
+        for (let t = Math.max(0, middle - map.radius * 1.5); t < middle + map.radius * 0.5; t += step) {
+            if (above(t) > 0) continue
+            let high = t - step, low = t
+            for (let i = 0; i < 8; i++) {
+                const half = (high + low) / 2
+                if (above(half) > 0) high = half
+                else low = half
+            }
+            return point.normalize()
+        }
+        return undefined
+    }
+
+    private createGroundMaterial(): THREE.Material {
+        const material = new THREE.MeshLambertMaterial({
+            vertexColors: true,
+            shadowSide: THREE.DoubleSide, // with only the far sides, light leaks through at the edges
+        })
+        // plants are mixed over the ground color, so an update only uploads one byte per vertex
+        material.onBeforeCompile = (shader) => {
+            shader.uniforms.uAsh = this.ash
+            shader.vertexShader = shader.vertexShader
+                .replace('void main() {', `attribute float aVegetation;\nattribute float aHeat;\nvarying float vHeat;\nuniform vec4 uAsh[${CLOUDS}];\nvoid main() {`)
+                .replace('#include <color_vertex>', `#include <color_vertex>
+                    vec3 plants = mix(vec3(0.16, 0.3, 0.05), vec3(0.03, 0.17, 0.03), aVegetation);
+                    vColor.rgb = mix(vColor.rgb, plants, smoothstep(0.03, 0.55, aVegetation));
+                    // fresh lava leaves black rock, and ash hangs over the land around
+                    vHeat = aHeat;
+                    vColor.rgb = mix(vColor.rgb, vec3(0.025, 0.02, 0.02), smoothstep(0.02, 0.3, aHeat));
+                    float ash = 0.0;
+                    for (int i = 0; i < ${CLOUDS}; i++) ash = max(ash, uAsh[i].w * smoothstep(0.2, 0.9, dot(normalize(position), uAsh[i].xyz)));
+                    vColor.rgb *= 1.0 - 0.4 * ash;`)
+            shader.fragmentShader = shader.fragmentShader
+                .replace('void main() {', 'varying float vHeat;\nvoid main() {')
+                .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+                    totalEmissiveRadiance += mix(vec3(0.4, 0.012, 0.0), vec3(0.85, 0.13, 0.01), vHeat) * smoothstep(0.25, 0.9, vHeat);`)
+        }
+        return material
+    }
+
+    /** What covers the ground, per cell: plants and lava. */
+    setCover(vegetation: Uint8Array, heat: Uint8Array): void {
+        this.spread(vegetation, 'aVegetation')
+        this.spread(heat, 'aHeat')
+    }
+
+    /** Spreads values per cell to the vertices around. */
+    private spread(cells: Uint8Array, name: string): void {
+        const attribute = this.geometry.getAttribute(name) as THREE.BufferAttribute
+        const n = this.resolution, out = attribute.array
+        let v = 0
+        for (let face = 0; face < 6; face++) {
+            const base = face * n * n
+            for (let b = 0; b <= n; b++) {
+                const up = base + Math.min(b, n - 1) * n, down = base + Math.max(b - 1, 0) * n
+                for (let a = 0; a <= n; a++, v++) {
+                    const right = Math.min(a, n - 1), left = Math.max(a - 1, 0)
+                    out[v] = (cells[up + right] + cells[up + left] + cells[down + right] + cells[down + left]) >> 2
+                }
+            }
+        }
+        attribute.needsUpdate = true
+    }
+
+    update(sunDirection: THREE.Vector3, disasters: DisasterState[]): void {
+        const thickest = [...disasters].sort((a, b) => b.ash - a.ash)
+        this.ash.value.forEach((cloud, i) => {
+            const disaster = thickest[i]
+            if (disaster) cloud.set(...disaster.direction, disaster.ash)
+            else cloud.w = 0
+        })
+        this.atmosphereMaterial.uniforms['uSunDirection'].value.copy(sunDirection)
+    }
+
+    dispose(): void {
+        this.group.removeFromParent()
+        this.group.children.forEach((child) => {
+            const mesh = child as THREE.Mesh
+            mesh.geometry.dispose()
+            ;(mesh.material as THREE.Material).dispose()
+        })
+    }
 }

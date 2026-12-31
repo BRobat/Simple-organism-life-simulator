@@ -1,0 +1,468 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { PerspectiveCamera, Ray, Sphere, Vector3 } from 'three';
+import { BUDGETED, G, GENE_COUNT, SAFE_LAND, SAFE_SWIM, express } from '../src/Engine/Simulation/genes.ts';
+import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
+import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
+import type { SimulationSettings } from '../src/Engine/Simulation/simulation.ts';
+import { STRIDE, SnapshotWriter, describe, pick, successor, trace } from '../src/Engine/Simulation/snapshot.ts';
+import { beyondHorizon } from '../src/Engine/World/horizon.ts';
+import Rig from '../src/Engine/rig.ts';
+import { groundNormal } from '../src/Engine/World/ground-normal.ts';
+import { groundInView } from '../src/Engine/World/ground-in-view.ts';
+import { Terrain, faceDirection } from '../src/Engine/Simulation/terrain.ts';
+
+const settings = (overrides: Partial<SimulationSettings> = {}): SimulationSettings => ({
+    ...DEFAULT_SETTINGS, seed: 3, organisms: 800, maxPopulation: 3000, radius: 7, ...overrides,
+});
+
+const run = (simulation: Simulation, ticks: number) => {
+    for (let t = 0; t < ticks; t++) simulation.step();
+    return simulation;
+};
+
+const genome = (overrides: Record<string, number> = {}) => {
+    const genes = new Float32Array(GENE_COUNT).fill(0.5);
+    for (const name in overrides) genes[G[name as keyof typeof G]] = overrides[name];
+    return genes;
+};
+
+test('water setting is the share of the surface below sea level', () => {
+    for (const seed of [1, 2]) {
+        for (const water of [0, 0.3, 0.8, 1]) {
+            const { heights } = new Terrain(settings({ seed, water }));
+            const wet = heights.filter((h) => h < 0).length / heights.length;
+            assert.ok(Math.abs(wet - water) < 0.01, `asked for ${water}, got ${wet}`);
+        }
+    }
+});
+
+test('height lookup matches the grid vertices, and faces meet without cracks', () => {
+    const terrain = new Terrain(settings());
+    const n = terrain.resolution, d = [0, 0, 0];
+    let v = 0;
+    for (let face = 0; face < 6; face++) {
+        for (let b = 0; b <= n; b++) {
+            for (let a = 0; a <= n; a++, v++) {
+                faceDirection(face, 2 * a / n - 1, 2 * b / n - 1, d);
+                const h = terrain.heightAt(d[0], d[1], d[2]);
+                assert.ok(Math.abs(h - terrain.heights[v]) < 1e-3, `face ${face} (${a}, ${b}): ${h} vs ${terrain.heights[v]}`);
+            }
+        }
+    }
+});
+
+test('no gene is free: raising any body gene makes something better and something worse', () => {
+    const good: TraitName[] = ['maxHp', 'maxEnergy', 'walkSpeed', 'swimSpeed', 'maxSlope', 'damage', 'armor', 'vision',
+        'photoGain', 'plantGain', 'meatGain', 'lifespan', 'litter', 'birthSize', 'appetite', 'resistance'];
+    const bad: TraitName[] = ['upkeep'];
+    for (const name of [...BUDGETED, 'size', 'diet', 'lifespan', 'fertility', 'immunity'] as const) {
+        for (const [from, to] of [[0.1, 0.4], [0.4, 0.7], [0.7, 1]]) {
+            const before = express(genome({ [name]: from })), after = express(genome({ [name]: to }));
+            const change = (trait: keyof Traits) => after[trait] - before[trait];
+            const better = good.some((t) => change(t) > 1e-6) || bad.some((t) => change(t) < -1e-6);
+            const worse = good.some((t) => change(t) < -1e-6) || bad.some((t) => change(t) > 1e-6);
+            assert.ok(better && worse, `${name} ${from} -> ${to}: better ${better}, worse ${worse}`);
+        }
+    }
+});
+
+test('swimming costs climbing and walking, and climbing costs swimming', () => {
+    const swimmer = express(genome({ swimming: 0.9, climbing: 0.3 }));
+    const climber = express(genome({ swimming: 0.3, climbing: 0.9 }));
+    assert.ok(swimmer.swimSpeed > climber.swimSpeed);
+    assert.ok(swimmer.maxSlope < climber.maxSlope);
+    assert.ok(swimmer.walkSpeed < climber.walkSpeed);
+});
+
+test('on a water world only swimmers are left, on a dry world only walkers', () => {
+    const wet = run(new Simulation(settings({ water: 1 })), 800);
+    const dry = run(new Simulation(settings({ water: 0 })), 800);
+    assert.ok(wet.population > 0 && dry.population > 0);
+    for (let k = 0; k < wet.population; k++) assert.ok(wet.traits.swim[wet.alive[k]] > SAFE_SWIM - 0.1);
+    for (let k = 0; k < dry.population; k++) assert.ok(dry.traits.swim[dry.alive[k]] < SAFE_LAND + 0.1);
+    assert.ok(wet.deaths[3] > 0, 'someone drowned');
+});
+
+test('the same seed replays the same world', () => {
+    const a = run(new Simulation(settings()), 400), b = run(new Simulation(settings()), 400);
+    assert.equal(a.population, b.population);
+    assert.deepEqual(a.x, b.x);
+    assert.deepEqual(a.genes, b.genes);
+    assert.notDeepEqual(run(new Simulation(settings({ seed: 4 })), 400).x, a.x);
+});
+
+test('bookkeeping survives births, deaths and a full house', () => {
+    const s = new Simulation(settings({ organisms: 600, maxPopulation: 700 }));
+    for (let round = 0; round < 15; round++) {
+        run(s, 100);
+        const deaths = s.deaths.reduce((sum, d) => sum + d, 0);
+        assert.equal(s.population, 600 + s.births - deaths);
+        assert.ok(s.population <= 700);
+        const ids = s.alive.subarray(0, s.population);
+        assert.equal(new Set(ids).size, s.population);
+        assert.equal(new Set(s.dead.subarray(0, s.corpses)).size, s.corpses);
+        for (const i of ids) {
+            assert.ok(s.uid[i] > 0);
+            const values = [s.x[i], s.y[i], s.z[i], s.hx[i], s.energy[i], s.hp[i]];
+            assert.ok(values.every(Number.isFinite), `critter ${i}: ${values}`);
+            const r = Math.hypot(s.x[i], s.y[i], s.z[i]);
+            const ground = s.terrain.radius + Math.max(0, s.terrain.heightAt(s.x[i], s.y[i], s.z[i]));
+            assert.ok(Math.abs(r - ground) < 1e-3, 'stands on the surface');
+        }
+        assert.ok(s.vegetation.every((v) => v >= 0 && v < 1.5));
+    }
+    assert.ok(s.births > 0 && s.deaths[2] > 0, 'births and kills happened');
+});
+
+for (const seed of [1, 2, 5]) {
+    test(`an ecosystem lasts and keeps its variety (seed ${seed})`, () => {
+        const s = run(new Simulation(settings({ seed, radius: 12, organisms: 3000, maxPopulation: 12000 })), 5000);
+        const { stats } = new SnapshotWriter(s).write(new Float32Array(s.capacity * 2 * STRIDE), 0);
+        assert.ok(stats.population > 800, `population ${stats.population}`);
+        for (const group of ['sunFeeders', 'grazers', 'meatEaters', 'swimming'] as const) {
+            assert.ok(stats[group] > 20, `${group}: ${stats[group]}`);
+        }
+        for (const name of ['size', 'swimming', 'climbing', 'diet'] as const) {
+            let sum = 0, squares = 0;
+            for (let k = 0; k < s.population; k++) {
+                const value = s.genes[s.alive[k] * GENE_COUNT + G[name]];
+                sum += value; squares += value * value;
+            }
+            const deviation = Math.sqrt(squares / s.population - (sum / s.population) ** 2);
+            assert.ok(deviation > 0.1, `${name} converged: ${deviation}`);
+        }
+    });
+}
+
+test('clicking finds the critter under the ray, but not through the planet', () => {
+    const s = new Simulation(settings({ organisms: 1 }));
+    const i = s.alive[0], r = Math.hypot(s.x[i], s.y[i], s.z[i]);
+    const up = [s.x[i] / r, s.y[i] / r, s.z[i] / r];
+    const at = (d: number) => up.map((c) => c * d) as [number, number, number];
+    assert.equal(pick(s, at(30), at(-1)), s.uid[i]);
+    assert.equal(pick(s, at(-30), at(1)), 0);
+    assert.equal(describe(s, s.uid[i])?.uid, s.uid[i]);
+    assert.equal(describe(s, 999), undefined);
+});
+
+test('nobody who can be seen is taken for hidden behind the horizon', () => {
+    const { terrain } = new Simulation(settings({ radius: 16, organisms: 0 }));
+    const d = terrain.vertexDirections, R = terrain.radius;
+    let hidden = 0, checked = 0;
+    for (let v = 0; v < terrain.heights.length; v += 97) {
+        const o = v * 3, r = R + Math.max(0, terrain.heights[v]);
+        // cameras low and high, all around
+        for (const far of [1.17, 1.6, 3.2]) {
+            for (let turn = 0; turn < 7; turn++) {
+                const c = [Math.cos(turn) * far * R, Math.sin(turn * 2.1) * 0.4 * far * R, Math.sin(turn) * far * R];
+                const height = Math.hypot(...c), ray = [0, 1, 2].map((k) => c[k] - d[o + k] * r), length = Math.hypot(...ray);
+                checked++;
+                if (!beyondHorizon(R, height, r, length)) continue;
+                hidden++;
+                // then the planet has to be in between: the closest approach of the line to its centre
+                const along = Math.max(0, Math.min(1, -(d[o] * ray[0] + d[o + 1] * ray[1] + d[o + 2] * ray[2]) * r / length ** 2));
+                assert.ok(Math.hypot(...[0, 1, 2].map((k) => d[o + k] * r + ray[k] * along)) < R, 'could be seen');
+            }
+        }
+    }
+    assert.ok(hidden > checked * 0.3, `still skips what is hidden: ${hidden} of ${checked}`);
+});
+
+test('land is mostly plains, with real mountains too', () => {
+    for (const seed of [1, 2, 5]) {
+        const { heights, resolution: n, radius } = new Terrain(settings({ seed, radius: 16 }));
+        const spacing = radius * Math.PI / 2 / n, slopes: number[] = [];
+        for (let v = 0; v < heights.length; v++) {
+            const column = v % (n + 1), row = Math.floor(v / (n + 1)) % (n + 1);
+            if (heights[v] <= 0 || column === n || row === n) continue;
+            slopes.push(Math.hypot(heights[v + 1] - heights[v], heights[v + n + 1] - heights[v]) / spacing);
+        }
+        const share = (test: (slope: number) => boolean) => slopes.filter(test).length / slopes.length;
+        assert.ok(share((slope) => slope < 0.25) > 0.5, `plains: ${share((slope) => slope < 0.25)}`);
+        assert.ok(share((slope) => slope > 0.8) > 0.05, `steep: ${share((slope) => slope > 0.8)}`);
+    }
+});
+
+test('disease spreads in a crowd, kills, and immunity helps', () => {
+    const outcome = (immunity: number) => {
+        const s = new Simulation(settings({ radius: 6, organisms: 1500, maxPopulation: 1500, volcanoes: 0, disease: 0 }));
+        // one big family, some of it sick
+        for (let k = 0; k < s.population; k++) {
+            const i = s.alive[k];
+            for (const marker of ['red', 'green', 'blue'] as const) s.genes[i * GENE_COUNT + G[marker]] = 0.5;
+            s.traits.resistance[i] = immunity;
+            if (k % 30 === 0) s.sick[i] = 200;
+        }
+        const infected = new Set(Array.from(s.alive).filter((i) => s.sick[i] > 0));
+        for (let t = 0; t < 150; t++) {
+            s.step();
+            for (let k = 0; k < s.population; k++) if (s.sick[s.alive[k]] > 0) infected.add(s.alive[k]);
+        }
+        const caught = infected.size;
+        return { caught, died: run(s, 250).deaths[5] };
+    };
+    const weak = outcome(0), strong = outcome(1);
+    assert.ok(weak.caught > 150, `caught ${weak.caught}`);
+    assert.ok(weak.died > 0);
+    assert.ok(strong.caught < weak.caught / 2 && strong.died < weak.died, JSON.stringify({ weak, strong }));
+});
+
+test('without disease and volcanoes nobody dies of them', () => {
+    const s = run(new Simulation(settings({ disease: 0, volcanoes: 0 })), 1500);
+    assert.equal(s.deaths[5] + s.deaths[6], 0);
+    assert.equal(s.disasters.eruptions, 0);
+});
+
+test('a volcano raises the ground, burns it, darkens the sky and leaves it fertile', () => {
+    const s = new Simulation(settings({ volcanoes: 1 }));
+    const [x, y, z] = lowland(s);
+    s.disasters.erupt([x, y, z]);
+    // on the flank, since the centre is a crater
+    const flank = [x + 0.03, y + 0.03, z] as const;
+    const before = s.terrain.heightAt(...flank);
+    run(s, 460);
+    assert.ok(s.terrain.heightAt(...flank) > before + 0.05);
+    assert.ok(s.disasters.heat[s.terrain.cell] > 0.5);
+    assert.ok(s.disasters.ash > 0.9);
+    for (let k = 0; k < s.population; k++) {
+        const i = s.alive[k], r = Math.hypot(s.x[i], s.y[i], s.z[i]);
+        const ground = s.terrain.radius + Math.max(0, s.terrain.heightAt(s.x[i], s.y[i], s.z[i]));
+        assert.ok(Math.abs(r - ground) < 1e-3, 'everyone stands on the new ground');
+    }
+    s.terrain.heightAt(...flank);
+    const cell = s.terrain.cell;
+    run(s, 2800);
+    assert.ok(s.disasters.heat[cell] < 0.1, 'cooled');
+    assert.ok(s.terrain.capacity[cell] > 0.4, 'fertile');
+});
+
+/** Direction of a spot on low land. */
+function lowland({ terrain }: Simulation): [number, number, number] {
+    const d = terrain.vertexDirections;
+    const v = terrain.heights.findIndex((h) => h > 0.02 && h < 0.2);
+    const length = Math.hypot(d[v * 3], d[v * 3 + 1], d[v * 3 + 2]);
+    return [d[v * 3] / length, d[v * 3 + 1] / length, d[v * 3 + 2] / length];
+}
+
+const allOnGround = (s: Simulation) => {
+    for (let k = 0; k < s.population; k++) {
+        const i = s.alive[k];
+        const ground = s.terrain.radius + Math.max(0, s.terrain.heightAt(s.x[i], s.y[i], s.z[i]));
+        assert.ok(Math.abs(Math.hypot(s.x[i], s.y[i], s.z[i]) - ground) < 1e-3, 'stands on the ground');
+    }
+};
+
+test('a meteorite digs a crater with a rim and kills everyone in it', () => {
+    const s = new Simulation(settings({ volcanoes: 0, disease: 0, organisms: 2000, maxPopulation: 2000 }));
+    const at = lowland(s), size = 1.5, before = s.terrain.heights.slice();
+    s.disasters.strike(at, size);
+    run(s, 74);
+    assert.deepEqual(s.terrain.heights, before, 'nothing happens before it lands');
+    run(s, 1);
+    let deepest = 0, rim = 0, inside = 0;
+    s.terrain.verticesNear(at, size * 1.9, (v, distance) => {
+        const change = s.terrain.heights[v] - before[v];
+        if (distance < size * 0.3) deepest = Math.min(deepest, change);
+        else if (distance > size) rim = Math.max(rim, change);
+    });
+    for (let k = 0; k < s.population; k++) {
+        const i = s.alive[k], r = Math.hypot(s.x[i], s.y[i], s.z[i]);
+        const cos = (s.x[i] * at[0] + s.y[i] * at[1] + s.z[i] * at[2]) / r;
+        if (Math.acos(Math.min(1, cos)) * s.terrain.radius < size * 0.8) inside++;
+    }
+    assert.ok(deepest < -0.4 && rim > 0.1, JSON.stringify({ deepest, rim }));
+    assert.equal(inside, 0);
+    assert.ok(s.deaths[7] > 0);
+    assert.equal(s.disasters.impacts, 1);
+    allOnGround(s);
+});
+
+test('brushes raise, lower, level and smooth the ground without cracks between cube faces', () => {
+    const s = new Simulation(settings({ volcanoes: 0 }));
+    const { terrain } = s;
+    // on an edge of the cube, where two faces share their vertices
+    const edge: [number, number, number] = [Math.SQRT1_2, Math.SQRT1_2, 0], size = 1.5;
+    const widestGap = () => {
+        const shared = new Map<string, number>(), d = terrain.vertexDirections;
+        let widest = 0;
+        for (let v = 0; v < terrain.heights.length; v++) {
+            const key = [0, 1, 2].map((k) => Math.round(d[v * 3 + k] * 1e4) + 0).join();
+            widest = Math.max(widest, Math.abs((shared.get(key) ?? terrain.heights[v]) - terrain.heights[v]));
+            shared.set(key, terrain.heights[v]);
+        }
+        return widest;
+    };
+    const gap = widestGap();
+    const start = terrain.heightAt(...edge);
+    for (let k = 0; k < 20; k++) s.sculpt('raise', edge, size, 0.05);
+    assert.ok(terrain.heightAt(...edge) > start + 0.3);
+    allOnGround(s);
+    for (let k = 0; k < 60; k++) s.sculpt('level', edge, size, 0.5, 0.3);
+    assert.ok(Math.abs(terrain.heightAt(...edge) - 0.3) < 0.02);
+    for (let k = 0; k < 100; k++) s.sculpt('lower', edge, size, 0.05);
+    assert.ok(terrain.heightAt(...edge) >= terrain.floor - 1e-6 && terrain.heightAt(...edge) < -0.5);
+
+    const roughness = () => {
+        let sum = 0;
+        terrain.verticesNear(edge, size, (v) => { sum += Math.abs(terrain.heights[v] - terrain.heights[v + 1]); });
+        return sum;
+    };
+    const rough = roughness();
+    for (let k = 0; k < 40; k++) s.sculpt('smooth', edge, size, 0.8);
+    assert.ok(roughness() < rough);
+    allOnGround(s);
+
+    assert.ok(widestGap() <= gap + 1e-3, `cracks between faces: ${widestGap()}, was ${gap}`);
+});
+
+test('an empty planet stays empty until critters are released, who suit the place and their food', () => {
+    const s = run(new Simulation(settings({ organisms: 0, volcanoes: 0, disease: 0 })), 200);
+    assert.equal(s.population, 0);
+    const d = s.terrain.vertexDirections;
+    const deep = s.terrain.heights.findIndex((h) => h < -0.6);
+    const sea: [number, number, number] = [d[deep * 3], d[deep * 3 + 1], d[deep * 3 + 2]];
+    const from = (start: number) => Array.from(s.alive.subarray(start, s.population));
+
+    assert.equal(s.release('sunFeeders', sea, 1, 15), 15);
+    for (const i of from(0)) {
+        assert.ok(s.height[i] < 0 && s.traits.swim[i] > SAFE_SWIM - 0.15, 'swimmers in the sea');
+        assert.ok(s.traits.photoGain[i] > s.traits.plantGain[i] && s.traits.photoGain[i] > s.traits.meatGain[i]);
+    }
+    assert.equal(s.release('meatEaters', lowland(s), 1, 15), 15);
+    const hunters = from(15);
+    for (const i of hunters) {
+        assert.ok(s.height[i] >= 0 && s.traits.swim[i] < SAFE_LAND + 0.15, 'walkers on land');
+        assert.ok(s.traits.meatGain[i] > s.traits.plantGain[i] && s.traits.meatGain[i] > s.traits.photoGain[i]);
+    }
+    allOnGround(s);
+
+    // copies resemble the original, and need one
+    assert.equal(s.release('copies', lowland(s), 1, 5, s.uid[hunters[0]]), 5);
+    for (const i of from(30)) assert.ok(Math.abs(s.genes[i * GENE_COUNT + G.red] - s.genes[hunters[0] * GENE_COUNT + G.red]) < 0.1);
+    assert.equal(s.release('copies', sea, 1, 5, 999999), 0);
+    assert.equal(s.release('mixed', sea, 2, 99999), 3000 - 35, 'up to the population limit');
+    run(s, 300);
+});
+
+test('bodies fade away instead of vanishing, and everyone who dies leaves one', () => {
+    const s = new Simulation({ ...DEFAULT_SETTINGS, seed: 4, radius: 5, organisms: 300, maxPopulation: 1000 });
+    const writer = new SnapshotWriter(s), out = new Float32Array(s.capacity * 2 * STRIDE);
+    let living = new Set<number>(), shown = new Map<number, number>();
+    let faded = 0, eaten = 0;
+    for (let tick = 0; tick < 4000; tick++) {
+        s.step();
+        writer.write(out, 0);
+        const alive = new Set(Array.from(s.alive.subarray(0, s.population), (i) => s.uid[i]));
+        const bodies = new Map<number, number>();
+        for (let k = 0; k < s.corpses; k++) bodies.set(s.uid[s.dead[k]], out[(s.population + k) * STRIDE + 27]);
+        const died = [...living].filter((uid) => !alive.has(uid)).length;
+        const added = [...bodies.keys()].filter((uid) => !shown.has(uid)).length;
+        if (tick > 0) assert.ok(added >= died, `${died} died but ${added} bodies appeared`);
+        for (const [uid, left] of shown) if (!bodies.has(uid)) left < 0.2 ? faded++ : eaten++;
+        living = alive;
+        shown = bodies;
+    }
+    assert.ok(faded > 100 && eaten < faded * 0.05, `${faded} faded, ${eaten} vanished at once`);
+});
+
+test('when a followed critter dies, one of the same species takes its place', () => {
+    const s = new Simulation(settings({ organisms: 0, radius: 6 })), at = lowland(s);
+    s.release('plantEaters', at, 1, 12);
+    s.release('sunFeeders', at, 1, 12);
+    const family = Array.from(s.alive.subarray(0, 12)), first = s.uid[family[0]];
+    const followed = trace(s, first)!;
+    assert.ok(followed);
+    s.hp[family[0]] = 0;
+    s.step();
+    assert.equal(trace(s, first), undefined);
+    const next = successor(s, followed);
+    assert.ok(family.slice(1).some((i) => s.uid[i] === next), 'not a relative');
+    for (const i of family) s.hp[i] = 0;
+    s.step();
+    assert.equal(successor(s, followed), 0, 'strangers do not count');
+});
+
+test('the camera turns around a point on the ground, stays above it and keeps up with a runner', () => {
+    const camera = new PerspectiveCamera(35, 1.5, 0.1, 1000), rig = new Rig(camera), { terrain } = new Simulation(settings({ organisms: 0 }));
+    const height = (x: number, y: number, z: number) => terrain.heightAt(x, y, z);
+    const { radius } = terrain;
+    const settle = (target?: Vector3) => { for (let i = 0; i < 240; i++) rig.update(1 / 60, height, target); };
+    const above = () => camera.position.length() - radius - Math.max(0, height(...camera.position.toArray()));
+    rig.frame(radius);
+    settle();
+    rig.turn(1, 0);
+    rig.zoom(0.1);
+    settle();
+    assert.ok(rig.tilt > 0.5, 'the closer view looks straight down');
+    const focus = rig.focus.clone();
+    for (let i = 0; i < 12; i++) {
+        rig.turn(Math.PI / 6, 0.2);
+        settle();
+        assert.ok(focus.distanceTo(rig.focus) < 1e-6, 'turning moved the point');
+        assert.ok(above() > 0.1, 'under ground');
+        const view = camera.getWorldDirection(new Vector3()), spot = focus.clone().multiplyScalar(radius + Math.max(0, height(...focus.toArray())));
+        assert.ok(new Vector3().crossVectors(view, spot.sub(camera.position)).length() < 0.01, 'the point left the middle');
+    }
+    for (let i = 0; i < 300; i++) {
+        rig.move(0.3, 0.2);
+        rig.update(1 / 60, height);
+        assert.ok(above() > 0.1 && Number.isFinite(camera.position.x));
+    }
+    // as fast as the fastest critter at the highest speed, straight over a pole
+    rig.approach(2);
+    const runner = new Vector3();
+    for (let i = 0; i < 600; i++) {
+        const angle = i / 60 * 1.8;
+        runner.set(Math.sin(angle), Math.cos(angle), 0.01);
+        runner.setLength(radius + Math.max(0, height(...runner.toArray())));
+        rig.update(1 / 60, height, runner);
+        assert.ok(Math.abs(rig.heading.length() - 1) < 1e-6 && Math.abs(rig.heading.dot(rig.focus)) < 1e-6);
+    }
+    assert.ok(runner.clone().normalize().angleTo(rig.focus) * radius < 0.05, 'fell behind');
+});
+
+test('the shadow map covers all the ground in view, from orbit and from close by', () => {
+    const camera = new PerspectiveCamera(35, 1.5, 0.1, 1000), rig = new Rig(camera), radius = 12;
+    rig.frame(radius);
+    const flat = () => 0;
+    for (const factor of [1, 0.3, 0.3, 0.3]) {
+        rig.zoom(factor);
+        for (let i = 0; i < 200; i++) rig.update(1 / 60, flat);
+        const view = groundInView(camera, radius), point = new Vector3();
+        let seen = 0;
+        for (let x = -0.95; x < 1; x += 0.1) {
+            for (let y = -0.95; y < 1; y += 0.1) {
+                const direction = new Vector3(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
+                if (!new Ray(camera.position, direction).intersectSphere(new Sphere(new Vector3(), radius), point)) continue;
+                seen++;
+                assert.ok(point.distanceTo(view.center) < view.radius * 1.1 + 0.3, `${point.distanceTo(view.center)} of ${view.radius}`);
+            }
+        }
+        assert.ok(seen > 50);
+    }
+});
+
+test('the ground is shaded without seams between the faces of the cube', () => {
+    const { terrain } = new Simulation(settings({ organisms: 0, radius: 6 })), side = terrain.resolution + 1;
+    const shared = new Map<string, [number, number, number][]>(), d = terrain.vertexDirections;
+    let steepest = 1;
+    for (let v = 0; v < terrain.heights.length; v++) {
+        const normal = groundNormal(terrain, v), up = normal[0] * d[v * 3] + normal[1] * d[v * 3 + 1] + normal[2] * d[v * 3 + 2];
+        assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-9 && up > 0, 'not facing out of the ground');
+        steepest = Math.min(steepest, up);
+        const a = v % (side * side) % side, b = Math.floor(v % (side * side) / side);
+        if (a > 0 && b > 0 && a < side - 1 && b < side - 1) continue;
+        const key = [0, 1, 2].map((m) => Math.round(d[v * 3 + m] * 1e4)).join();
+        shared.set(key, [...(shared.get(key) ?? []), normal]);
+    }
+    assert.ok(steepest < 0.8, 'mountains look flat');
+    let pairs = 0;
+    for (const [first, ...rest] of shared.values()) {
+        for (const other of rest) {
+            pairs++;
+            assert.ok(first[0] * other[0] + first[1] * other[1] + first[2] * other[2] > 0.995, 'a seam');
+        }
+    }
+    assert.ok(pairs > side * 11);
+});
