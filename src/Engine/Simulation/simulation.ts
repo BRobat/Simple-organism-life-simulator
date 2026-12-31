@@ -67,7 +67,8 @@ const SICK_DAMAGE = 0.2;
 const COOLING = 0.9965;
 const RECOVERED_TICKS = 1500;  // protected after getting well
 
-const KIN_DISTANCE_SQ = 0.16 ** 2;
+/** Critters whose colors differ less than this are one species. */
+export const KIN_DISTANCE_SQ = 0.16 ** 2;
 const ATTACK_COOLDOWN = 12;
 const ALARM_TICKS = 45;
 const EFFECT_TICKS = 10;

@@ -1,6 +1,6 @@
 import type { FromWorker, ToWorker } from './protocol.ts';
 import { Simulation, TICKS_PER_SECOND } from './simulation.ts';
-import { STRIDE, SnapshotWriter, describe, pick } from './snapshot.ts';
+import { STRIDE, SnapshotWriter, describe, pick, successor, trace } from './snapshot.ts';
 
 /** Longest stretch of ticks before the worker looks at its messages again. */
 const MAX_SLICE_MS = 30;
@@ -15,6 +15,7 @@ let simulation: Simulation | undefined;
 let writer: SnapshotWriter;
 let speed = 1;
 let selected = 0;
+let following = false;
 /** Buffers not in use by the renderer. When there are none it is behind, and snapshots are skipped. */
 let buffers: ArrayBuffer[] = [];
 
@@ -52,6 +53,8 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
     } else if (message.type === 'release') {
         simulation.release(message.kind, message.at, message.size, message.count, selected);
         dirty = true;
+    } else if (message.type === 'follow') {
+        following = message.on;
     } else {
         selected = pick(simulation, message.origin, message.direction);
         dirty = true;
@@ -65,7 +68,9 @@ function loop(): void {
     last = now;
 
     while (owed >= 1) {
+        const followed = following ? trace(s, selected) : undefined;
         s.step();
+        if (followed && s.uid.indexOf(selected) < 0) selected = successor(s, followed);
         owed--;
         rateTicks++;
         dirty = true;

@@ -12,6 +12,8 @@ export type ToWorker =
     | { type: 'disaster'; kind: DisasterState['kind']; at: Vec3; size: number }
     | { type: 'release'; kind: Release; at: Vec3; size: number; count: number }
     | { type: 'pick'; origin: Vec3; direction: Vec3 }
+    /** While on, a relative is selected when the selected critter dies. */
+    | { type: 'follow'; on: boolean }
     /** Hands a drawn buffer back for reuse. */
     | { type: 'recycle'; buffer: ArrayBuffer };
 

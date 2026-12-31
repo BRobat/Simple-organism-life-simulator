@@ -49,7 +49,7 @@ export default class Engine {
         })
 
         this.time.on('tick', () => {
-            this.camera.update()
+            this.camera.update(this.time.delta)
             this.world.update(this.time.delta)
             this.tools.update(this.time.delta)
             this.renderer.update()
@@ -64,7 +64,7 @@ export default class Engine {
         this.sizes.off('resize')
         this.time.off('tick')
         this.world.destroy()
-        this.camera.controls.dispose()
+        this.camera.dispose()
         this.renderer.instance.dispose()
         this.debug.ui?.destroy()
     }

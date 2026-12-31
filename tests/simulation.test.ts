@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { PerspectiveCamera, Vector3 } from 'three';
 import { BUDGETED, G, GENE_COUNT, SAFE_LAND, SAFE_SWIM, express } from '../src/Engine/Simulation/genes.ts';
 import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
 import type { SimulationSettings } from '../src/Engine/Simulation/simulation.ts';
-import { STRIDE, SnapshotWriter, describe, pick } from '../src/Engine/Simulation/snapshot.ts';
+import { STRIDE, SnapshotWriter, describe, pick, successor, trace } from '../src/Engine/Simulation/snapshot.ts';
 import { beyondHorizon } from '../src/Engine/World/horizon.ts';
+import Rig from '../src/Engine/rig.ts';
 import { Terrain, faceDirection } from '../src/Engine/Simulation/terrain.ts';
 
 const settings = (overrides: Partial<SimulationSettings> = {}): SimulationSettings => ({
@@ -360,4 +362,60 @@ test('bodies fade away instead of vanishing, and everyone who dies leaves one', 
         shown = bodies;
     }
     assert.ok(faded > 100 && eaten < faded * 0.05, `${faded} faded, ${eaten} vanished at once`);
+});
+
+test('when a followed critter dies, one of the same species takes its place', () => {
+    const s = new Simulation(settings({ organisms: 0, radius: 6 })), at = lowland(s);
+    s.release('plantEaters', at, 1, 12);
+    s.release('sunFeeders', at, 1, 12);
+    const family = Array.from(s.alive.subarray(0, 12)), first = s.uid[family[0]];
+    const followed = trace(s, first)!;
+    assert.ok(followed);
+    s.hp[family[0]] = 0;
+    s.step();
+    assert.equal(trace(s, first), undefined);
+    const next = successor(s, followed);
+    assert.ok(family.slice(1).some((i) => s.uid[i] === next), 'not a relative');
+    for (const i of family) s.hp[i] = 0;
+    s.step();
+    assert.equal(successor(s, followed), 0, 'strangers do not count');
+});
+
+test('the camera turns around a point on the ground, stays above it and keeps up with a runner', () => {
+    const camera = new PerspectiveCamera(35, 1.5, 0.1, 1000), rig = new Rig(camera), { terrain } = new Simulation(settings({ organisms: 0 }));
+    const height = (x: number, y: number, z: number) => terrain.heightAt(x, y, z);
+    const { radius } = terrain;
+    const settle = (target?: Vector3) => { for (let i = 0; i < 240; i++) rig.update(1 / 60, height, target); };
+    const above = () => camera.position.length() - radius - Math.max(0, height(...camera.position.toArray()));
+    rig.frame(radius);
+    settle();
+    rig.turn(1, 0);
+    rig.zoom(0.1);
+    settle();
+    assert.ok(rig.tilt > 0.5, 'the closer view looks straight down');
+    const focus = rig.focus.clone();
+    for (let i = 0; i < 12; i++) {
+        rig.turn(Math.PI / 6, 0.2);
+        settle();
+        assert.ok(focus.distanceTo(rig.focus) < 1e-6, 'turning moved the point');
+        assert.ok(above() > 0.1, 'under ground');
+        const view = camera.getWorldDirection(new Vector3()), spot = focus.clone().multiplyScalar(radius + Math.max(0, height(...focus.toArray())));
+        assert.ok(new Vector3().crossVectors(view, spot.sub(camera.position)).length() < 0.01, 'the point left the middle');
+    }
+    for (let i = 0; i < 300; i++) {
+        rig.move(0.3, 0.2);
+        rig.update(1 / 60, height);
+        assert.ok(above() > 0.1 && Number.isFinite(camera.position.x));
+    }
+    // as fast as the fastest critter at the highest speed, straight over a pole
+    rig.approach(2);
+    const runner = new Vector3();
+    for (let i = 0; i < 600; i++) {
+        const angle = i / 60 * 1.8;
+        runner.set(Math.sin(angle), Math.cos(angle), 0.01);
+        runner.setLength(radius + Math.max(0, height(...runner.toArray())));
+        rig.update(1 / 60, height, runner);
+        assert.ok(Math.abs(rig.heading.length() - 1) < 1e-6 && Math.abs(rig.heading.dot(rig.focus)) < 1e-6);
+    }
+    assert.ok(runner.clone().normalize().angleTo(rig.focus) * radius < 0.05, 'fell behind');
 });

@@ -13,6 +13,9 @@ import type { DisasterState } from '../Simulation/disasters.ts'
 import type { Release } from '../Simulation/genes.ts'
 import type { Brush } from '../Simulation/terrain.ts'
 
+/** The camera comes at least this close to follow someone. */
+const CLOSE = 2.2
+
 /** The visible world. All the life happens in the worker; this only shows its latest snapshot. */
 export default class World {
     engine: Engine
@@ -30,12 +33,17 @@ export default class World {
     /** Ticks per second the worker manages. */
     rate = 0
     selected?: CritterInfo
+    /** Whether the camera goes where the selected critter goes. */
+    following = false
+    /** Called when the critter that was followed has died and another one of its species takes its place. */
+    onSuccession?: (next: CritterInfo) => void
+    /** Called when the critter that was followed was the last of its species. */
+    onExtinction?: () => void
+    /** Whether a click on somebody is on its way to the worker. */
+    private picked = false
 
     private worker?: Worker
     private sunDirection = new THREE.Vector3(1, 0, 0)
-    private orbiting = false
-    private orbitDistance = 0
-    private orbitAngle = 0
 
     constructor() {
         this.engine = new Engine()
@@ -50,7 +58,7 @@ export default class World {
         this.destroy()
         this.settings = settings
         this.stats = this.selected = undefined
-        this.orbitDistance = settings.radius * 3.2
+        this.following = false
         this.engine.camera.frame(settings.radius)
 
         this.worker = new Worker(new URL('../Simulation/worker.ts', import.meta.url), { type: 'module' })
@@ -77,7 +85,9 @@ export default class World {
             this.stats = message.stats
             this.disasters = message.disasters
             this.rate = message.rate
+            const last = this.selected?.uid
             this.selected = message.selected
+            if (this.following && this.selected?.uid !== last) this.succeed()
             this.sunDirection.set(Math.cos(message.sunAngle), 0, Math.sin(message.sunAngle))
             this.send({ type: 'recycle', buffer: message.buffer }, [message.buffer])
         }
@@ -89,6 +99,7 @@ export default class World {
     }
 
     select(ray: THREE.Ray): void {
+        this.picked = true
         this.send({ type: 'pick', origin: ray.origin.toArray(), direction: ray.direction.toArray() })
     }
 
@@ -106,22 +117,36 @@ export default class World {
         this.send({ type: 'sculpt', brush, at: at.toArray(), size, amount, target })
     }
 
-    toggleOrbit(): void {
-        const camera = this.engine.camera
-        this.orbiting = !this.orbiting
-        this.orbitDistance = camera.instance.position.length()
-        this.orbitAngle = Math.atan2(camera.instance.position.z, camera.instance.position.x)
-        camera.controls.enabled = !this.orbiting
+    /** Someone else is followed now: a relative of the one that died, one that was clicked, or nobody. */
+    private succeed(): void {
+        const clicked = this.picked
+        this.picked = false
+        if (!this.selected) {
+            this.follow(false)
+            if (!clicked) this.onExtinction?.()
+            return
+        }
+        this.engine.camera.rig.approach()
+        if (!clicked) this.onSuccession?.(this.selected)
+    }
+
+    /** Keeps the selected critter in the middle, and one of its relatives after it has died. */
+    follow(on: boolean): void {
+        if (on === this.following || (on && !this.selected)) return
+        this.following = on
+        this.picked = false
+        this.send({ type: 'follow', on })
+        if (on) this.engine.camera.rig.approach(CLOSE)
+    }
+
+    /** Where the critter that is followed stands right now. */
+    followed(): THREE.Vector3 | undefined {
+        return this.following ? this.critters?.selectedAt() : undefined
     }
 
     /** Called once per rendered frame, with the time since the last one in milliseconds. */
     update(delta: number): void {
         const camera = this.engine.camera.instance
-        if (this.orbiting) {
-            this.orbitAngle += delta * 0.00006
-            const target = new THREE.Vector3(Math.cos(this.orbitAngle), 0.25, Math.sin(this.orbitAngle)).setLength(this.orbitDistance)
-            camera.position.lerp(target, 1 - Math.exp(-delta * 0.002)).setLength(this.orbitDistance)
-        }
         this.light.update(this.sunDirection, camera.position)
         this.sun.update(this.sunDirection)
         this.planet?.update(this.sunDirection, this.disasters)

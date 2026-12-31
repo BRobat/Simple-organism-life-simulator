@@ -13,17 +13,15 @@ byId('closeRestartAction').addEventListener('click', () => show('restartBox', fa
 if (window.innerWidth < 720) byId('infoBox').open = false
 
 const press = (button, pressed) => button.setAttribute('aria-pressed', pressed)
-let isOrbiting = false
 byId('orbitAction').addEventListener('click', () => {
-    engine.world.toggleOrbit()
-    isOrbiting = !isOrbiting
-    press(byId('orbitAction'), isOrbiting)
+    engine.camera.orbiting = !engine.camera.orbiting
+    press(byId('orbitAction'), engine.camera.orbiting)
 })
 
 // --- Tools ---
 
 const touch = window.matchMedia('(pointer: coarse)').matches
-const BRUSH_HINT = touch ? 'drag (turn with two fingers)' : 'hold and drag (right button turns the planet)'
+const BRUSH_HINT = touch ? 'drag (two fingers move the view)' : 'hold and drag (arrow keys move the view, right button turns it)'
 const CLICK = touch ? 'Tap' : 'Click'
 const TOOLS = [
     { tool: 'look', label: 'Look' },
@@ -81,7 +79,10 @@ const updateCopies = (name) => {
 }
 
 useTool('look')
-window.addEventListener('keydown', (event) => { if (event.key === 'Escape') useTool('look') })
+window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { useTool('look'); engine.world.follow(false) }
+    if (event.key === 'f' && !(event.target instanceof HTMLInputElement) && !event.ctrlKey && !event.metaKey) toggleFollow()
+})
 
 byId('sizeInput').addEventListener('input', (event) => {
     engine.tools.size = Number(event.target.value)
@@ -231,6 +232,41 @@ const critterRows = (critter) => {
     ]
 }
 
+// --- Following ---
+
+const toggleFollow = () => { engine.world.follow(!engine.world.following); updateFollow() }
+byId('followAction').addEventListener('click', toggleFollow)
+byId('stopFollowAction').addEventListener('click', toggleFollow)
+
+const nameOf = ({ genes }) => {
+    const name = generateName(genes.red, genes.green, genes.blue)
+    return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
+let followedUid = 0, followedName = '', note = '', noteUntil = 0
+const say = (text) => { note = text; noteUntil = performance.now() + 4000 }
+engine.world.onSuccession = (critter) => {
+    // a closed panel stays closed when the next one takes over
+    if (closed === followedUid) closed = critter.uid
+    followedUid = critter.uid
+    say(`It died. Following another ${followedName}`)
+}
+engine.world.onExtinction = () => say(`The last ${followedName} died`)
+const updateFollow = () => {
+    const { following, selected } = engine.world
+    if (following && selected) {
+        // the name drifts with the genes, so it is taken from the one followed now
+        followedUid = selected.uid
+        followedName = nameOf(selected)
+    }
+    const noted = performance.now() < noteUntil
+    press(byId('followAction'), following)
+    byId('followAction').textContent = following ? 'Following' : 'Follow'
+    show('stopFollowAction', following)
+    show('followBox', following || noted)
+    byId('followText').textContent = noted ? note : `Following ${followedName}`
+}
+
 /** Uid of the critter whose panel was closed. It stays closed until another one is clicked. */
 let closed = 0
 byId('closeCritterAction').addEventListener('click', () => {
@@ -244,11 +280,11 @@ setInterval(() => {
         : stats.population === 0 ? (Object.values(stats.deaths).some(Boolean) ? 'Everyone died' : 'No critters yet') : `${stats.population.toLocaleString('en-US')} critters`
     byId('worldInfo').replaceChildren(...worldRows())
 
+    updateFollow()
     const visible = selected !== undefined && selected.uid !== closed
     show('critterBox', visible)
     if (!visible) return updateCopies()
-    const { red, green, blue } = selected.genes
-    const raw = generateName(red, green, blue), name = raw.charAt(0).toUpperCase() + raw.slice(1)
+    const name = nameOf(selected)
     byId('critterName').textContent = name
     updateCopies(name)
     byId('critterInfo').replaceChildren(...critterRows(selected))

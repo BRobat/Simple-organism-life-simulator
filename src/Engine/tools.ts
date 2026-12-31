@@ -38,8 +38,8 @@ export default class Tools {
         canvas.addEventListener('pointerdown', (event) => {
             this.pressed.set(event.clientX, event.clientY)
             this.track(event)
-            // a second finger is there to move the camera
-            this.down = event.isPrimary && event.button === 0
+            // a second finger, or a key held down, is there to move the camera
+            this.down = event.isPrimary && event.button === 0 && !event.shiftKey && !event.ctrlKey && !event.metaKey
             this.sinceDab = DAB_MS
             const place = this.down && this.isBrush ? this.place() : undefined
             if (place) this.target = engine.world.planet!.map.heightAt(place.x, place.y, place.z)
@@ -60,12 +60,7 @@ export default class Tools {
     use(tool: Tool): void {
         this.tool = tool
         this.down = false
-        // brushes need the left button or one finger, so the camera moves to the right button or two fingers
-        const { controls } = this.engine.camera
-        controls.mouseButtons.LEFT = this.isBrush ? null : THREE.MOUSE.ROTATE
-        controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE
-        controls.touches.ONE = this.isBrush ? null : THREE.TOUCH.ROTATE
-        controls.touches.TWO = THREE.TOUCH.DOLLY_ROTATE
+        this.engine.camera.painting = this.isBrush
     }
 
     private track(event: PointerEvent | MouseEvent): void {

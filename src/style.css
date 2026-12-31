@@ -261,6 +261,35 @@ summary.panel-title {
     }
 }
 
+/* --- Following a critter --- */
+
+.panel-action {
+    padding: 0 12px 6px;
+
+    .pill {
+        width: 100%;
+
+        &[aria-pressed="true"] {
+            border-color: var(--accent);
+            color: var(--accent-bright);
+        }
+    }
+}
+
+.follow {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 3px 3px 14px;
+    border-radius: var(--radius-pill);
+
+    /* nothing to stop any more, only a message */
+    &:has(button[hidden]) {
+        padding: 7px 14px;
+    }
+}
+
 /* --- Tools --- */
 
 .tools {
@@ -485,6 +514,11 @@ input[type="checkbox"] {
     #critterBox {
         right: 8px;
         z-index: 6;
+    }
+
+    /* the one it follows is in the middle, so keep that free */
+    #critterBox:has(#followAction[aria-pressed="true"]) .panel-body {
+        max-height: 98px;
     }
 
     .close {

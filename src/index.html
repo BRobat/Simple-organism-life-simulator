@@ -35,10 +35,17 @@
             <span id="critterName"></span>
             <button id="closeCritterAction" class="close" aria-label="Close">✕</button>
         </div>
+        <div class="panel-action">
+            <button id="followAction" class="pill" aria-pressed="false">Follow</button>
+        </div>
         <div id="critterInfo" class="panel-body"></div>
     </section>
 
     <div class="tools">
+        <div id="followBox" class="follow glass rim" role="status" hidden>
+            <span id="followText"></span>
+            <button id="stopFollowAction" class="link">Stop</button>
+        </div>
         <div id="toolOptions" class="tool-options glass rim" hidden>
             <p id="toolHint"></p>
             <div id="releases" class="choices" role="group" aria-label="Who to spawn"></div>
@@ -65,7 +72,7 @@
 
     <div id="basicInfo" class="dialog glass rim" role="dialog" aria-label="About">
         <div class="panel-title">
-            <span>SOLS <small>version 0.7.0</small></span>
+            <span>SOLS <small>version 0.8.0</small></span>
             <button id="closeInfoAction" class="close" aria-label="Close">✕</button>
         </div>
         <div class="dialog-body">
@@ -118,9 +125,12 @@
                 What you can do:
             </h2>
             <p>
-                Move the view around, or let it orbit. Speed the time up. Restart with a different planet: the same seed
+                Drag to move over the ground, scroll or pinch to zoom. Drag with the right button (or twist and drag with two
+                fingers) to turn and tilt the view around the spot in the middle. The arrow keys move and Q and E turn.
+                Orbit keeps the view turning. Speed the time up. Restart with a different planet: the same seed
                 and settings always give the same world, as long as you don't interfere. Click on
-                the critters to check their stats and genes.
+                the critters to check their stats and genes, and follow one: the view stays with it, and when it dies it
+                goes on to another of its species.
             </p>
             <p>
                 Or interfere. Start with 0 organisms and spawn them yourself, set off a volcano, drop a meteorite, or use the brushes to raise, lower, smooth and level the

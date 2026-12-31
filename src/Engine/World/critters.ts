@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { STRIDE } from '../Simulation/snapshot.ts'
+import { STRIDE, StateBit } from '../Simulation/snapshot.ts'
 import { FAR, NEAR, createCritterGeometry } from './critter-geometry.ts'
 import { beyondHorizon } from './horizon.ts'
 import vertexShader from '../shaders/critter/vertex.glsl'
@@ -33,6 +33,8 @@ export default class Critters {
     /** DETAIL_SIZE, or more while there are too many close by. */
     private detail = DETAIL_SIZE
 
+    /** Where the record of the selected critter starts, or -1. */
+    private selected = -1
     private snapshotAt = 0
     private interval = 33
 
@@ -72,7 +74,22 @@ export default class Critters {
 
         this.records.set(records.subarray(0, count * STRIDE))
         this.count = count
+        this.selected = -1
+        for (let o = 0; o < count * STRIDE; o += STRIDE) {
+            if (records[o + 15] & StateBit.SELECTED) { this.selected = o; break }
+        }
         this.stale = true
+    }
+
+    private blend(now: number): number {
+        return Math.min(1, (now - this.snapshotAt) / this.interval)
+    }
+
+    /** Where the selected critter is drawn right now. */
+    selectedAt(): THREE.Vector3 | undefined {
+        const { records, selected: o } = this
+        if (o < 0) return undefined
+        return new THREE.Vector3().fromArray(records, o).lerp(new THREE.Vector3().fromArray(records, o + 4), this.blend(performance.now()))
     }
 
     /** Sorts everyone into near, far and out of sight. */
@@ -114,7 +131,7 @@ export default class Critters {
 
     update(sunDirection: THREE.Vector3, camera: THREE.Vector3): void {
         const now = performance.now()
-        this.material.uniforms.uBlend.value = Math.min(1, (now - this.snapshotAt) / this.interval)
+        this.material.uniforms.uBlend.value = this.blend(now)
         this.material.uniforms.uTime.value = now / 1000 % 1000
         this.material.uniforms.uSunDirection.value.copy(sunDirection)
         if (this.stale || this.sortedFrom.distanceToSquared(camera) > 0.04) this.sort(camera)

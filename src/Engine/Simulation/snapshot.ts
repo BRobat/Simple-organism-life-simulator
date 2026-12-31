@@ -1,7 +1,7 @@
 import { G, GENE_COUNT, GENES } from './genes.ts';
 import type { GeneName, Traits } from './genes.ts';
 import { BODY_SHAPE, writeBody } from './body.ts';
-import { CAUSES } from './simulation.ts';
+import { CAUSES, KIN_DISTANCE_SQ } from './simulation.ts';
 import type { Simulation } from './simulation.ts';
 import type { Vec3 } from './terrain.ts';
 
@@ -144,6 +144,35 @@ export function describe(s: Simulation, uid: number): CritterInfo | undefined {
         energy: s.energy[i], hp: s.hp[i], age: s.age[i], growth: s.growth[i],
         generation: s.generation[i], activity: s.activity[i], sick: s.sick[i] > 0,
     };
+}
+
+export interface Trace {
+    uid: number;
+    color: Vec3;
+    at: Vec3;
+}
+
+/** What is needed to find a critter's relatives after it has died, or undefined when it already has. */
+export function trace(s: Simulation, uid: number): Trace | undefined {
+    const i = s.uid.subarray(0, s.capacity).indexOf(uid);
+    if (uid <= 0 || i < 0) return undefined;
+    const g = i * GENE_COUNT;
+    return { uid, color: [s.genes[g + G.red], s.genes[g + G.green], s.genes[g + G.blue]], at: [s.x[i], s.y[i], s.z[i]] };
+}
+
+/** Uid of a living critter of the same species, or 0 when it has died out. */
+export function successor(s: Simulation, { color, at }: Trace): number {
+    let found = 0, best = Infinity;
+    for (let k = 0; k < s.population; k++) {
+        const i = s.alive[k], g = i * GENE_COUNT;
+        const dr = s.genes[g + G.red] - color[0], dg = s.genes[g + G.green] - color[1], db = s.genes[g + G.blue] - color[2];
+        if (dr * dr + dg * dg + db * db >= KIN_DISTANCE_SQ) continue;
+        // someone close by, but rather not someone who is about to die as well
+        const score = Math.hypot(s.x[i] - at[0], s.y[i] - at[1], s.z[i] - at[2])
+            + 2 * s.age[i] / s.traits.lifespan[i] + (s.sick[i] > 0 ? 2 : 0);
+        if (score < best) { best = score; found = s.uid[i]; }
+    }
+    return found;
 }
 
 /** Uid of the first living critter a ray meets, or 0. The direction must have length 1. */
