@@ -5,13 +5,13 @@ import type { Random } from './random.ts';
  * and -1 stands for one it has not got. The first ones bend an instinct, the next ones are habits no gene knows of.
  * The sign is a paint of a certain colour, by which a people know each other.
  */
-export const MEMES = ['fierceness', 'caution', 'togetherness', 'sharing', 'restraint', 'planting', 'sign'] as const;
+export const MEMES = ['fierceness', 'caution', 'togetherness', 'sharing', 'restraint', 'planting', 'building', 'storing', 'earthworks', 'sign'] as const;
 export type MemeName = typeof MEMES[number];
 export const MEME_COUNT = MEMES.length;
 export const M = Object.fromEntries(MEMES.map((name, m) => [name, m])) as Record<MemeName, number>;
 
-const COPY = 0.12;             // chance per look around, for the cleverest
-const INVENT = 0.0008;
+const COPY = 0.25;             // chance per look around, for the cleverest
+const INVENT = 0.0012;
 const MISTAKE = 0.025;
 const SAME_SIGN = 0.06;
 

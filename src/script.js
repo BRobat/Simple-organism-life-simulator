@@ -1,7 +1,7 @@
 import Engine from './Engine/engine.ts'
 import Preview from './Engine/World/preview.ts'
 import { GENES, G, SAFE_LAND, SAFE_SWIM } from './Engine/Simulation/genes.ts'
-import { MEMES, M } from './Engine/Simulation/culture.ts'
+import { MEMES, M, reason } from './Engine/Simulation/culture.ts'
 import { PEOPLES } from './Engine/Simulation/snapshot.ts'
 import { generateName } from './Engine/Utils/name-generator.ts'
 
@@ -260,6 +260,11 @@ const worldRows = () => {
         row('ideas copied', stats.copied),
         row('meals shared', stats.gifts),
         row('seeds planted', stats.planted),
+        title('Building'),
+        row('huts', stats.huts),
+        row('at home', stats.atHome),
+        row('food in store', Math.round(stats.inStore)),
+        row('earth moved', Math.round(stats.earth)),
         title('Disasters'),
         row('eruptions', stats.eruptions),
         row('meteorites', stats.impacts),
@@ -279,6 +284,12 @@ const critterRows = (critter) => {
         row('generation', critter.generation),
         ...(traits.grasp > 0 ? [row('holds', TOOLS_HELD[critter.holding]), row('knows', known(critter.knows))] : []),
         ...(plant && traits.fruit > 0 ? [row('fruit', bar(critter.ripe / traits.fruit))] : []),
+        ...(critter.home ? [
+            title('Home'),
+            row('sticks', Math.ceil(critter.home.wood)),
+            row('stones', Math.round(critter.home.stone)),
+            row('food', Math.round(critter.home.store)),
+        ] : []),
         ...(critter.memes[M.sign] >= 0 ? [
             title('Culture'),
             row('people', peopleName(critter.memes[M.sign])),
@@ -358,6 +369,9 @@ Object.entries({ roots: 0.1, diet: 0.1, photosynthesis: 0.1, swimming: 0.15, red
 releaseButtons.get('design').hidden = true
 let preview
 const designInputs = []
+/** Below 0 is a meme it does not have. */
+const designMemes = new Float32Array(MEMES.length).fill(-1)
+const memeInputs = []
 
 const describeDesign = ({ traits, plant }) => {
     const { photoGain, plantGain, meatGain, swim, damage } = traits
@@ -371,21 +385,33 @@ const describeDesign = ({ traits, plant }) => {
 }
 const updateDesign = () => {
     preview.show(design)
+    // culture takes a brain
+    const clever = reason(preview.traits.wits) > 0
+    memeInputs.forEach((input) => { input.disabled = !clever })
+    byId('designCulture').textContent = clever ? 'Culture' : 'Culture (needs more brain)'
+    preview.show(design, clever ? designMemes[M.sign] : -1)
     byId('designName').textContent = nameOf({ genes: { red: design[G.red], green: design[G.green], blue: design[G.blue] } })
     byId('designText').textContent = describeDesign(preview)
 }
-GENES.forEach((gene, g) => {
+const designSlider = (name, id, min, value, onInput) => {
     const box = document.createElement('div'), label = document.createElement('label'), input = document.createElement('input')
     box.className = 'slider'
-    label.textContent = readable(gene)
-    label.htmlFor = input.id = `${gene}Gene`
-    Object.assign(input, { type: 'range', min: 0, max: 1, step: 0.01 })
-    input.value = design[g]
-    input.addEventListener('input', () => { design[g] = Number(input.value); updateDesign() })
+    label.textContent = readable(name)
+    label.htmlFor = input.id = id
+    Object.assign(input, { type: 'range', min, max: 1, step: 0.01 })
+    input.value = value
+    input.addEventListener('input', () => { onInput(Number(input.value)); updateDesign() })
     box.append(label, input)
     byId('designGenes').append(box)
-    designInputs.push(input)
-})
+    return input
+}
+GENES.forEach((gene, g) => designInputs.push(designSlider(gene, `${gene}Gene`, 0, design[g], (value) => { design[g] = value })))
+const cultureTitle = document.createElement('p')
+cultureTitle.id = 'designCulture'
+cultureTitle.className = 'builder-title'
+byId('designGenes').append(cultureTitle)
+// all the way to the left it goes by instinct
+MEMES.forEach((meme, m) => memeInputs.push(designSlider(meme, `${meme}Meme`, -0.05, -0.05, (value) => { designMemes[m] = value < 0 ? -1 : value })))
 byId('showBuilder').addEventListener('click', () => {
     openDialog('builderBox')
     preview ??= new Preview(byId('designCanvas'))
@@ -398,6 +424,7 @@ byId('randomDesignAction').addEventListener('click', () => {
 })
 byId('spawnDesignAction').addEventListener('click', () => {
     engine.tools.design = design.slice()
+    engine.tools.memes = designMemes.slice()
     releaseButtons.get('design').hidden = false
     releaseButtons.get('design').textContent = byId('designName').textContent
     show('builderBox', false)

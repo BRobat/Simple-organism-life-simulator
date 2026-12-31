@@ -127,18 +127,16 @@ export default class Planet {
     setHeights(heights: Float32Array): void {
         const n = this.resolution, old = this.map.heights
         this.map.heights = heights
-        let first = heights.length, last = -1, atEdge = false
+        let atEdge = false
         const side = n + 1, moved: number[] = []
         for (let v = 0; v < heights.length; v++) {
             if (heights[v] === old[v]) continue
-            if (v < first) first = v
-            last = v
             const inFace = v % (side * side), a = inFace % side, b = Math.floor(inFace / side)
             this.shapeVertex(this.geometry, Math.floor(v / (side * side)), a, b, v)
             moved.push(v)
             if (Math.min(a, b) < 2 || Math.max(a, b) > n - 2) atEdge = true
         }
-        if (last < 0) return
+        if (moved.length === 0) return
         // the neighbours lean another way too, and at an edge some of those belong to another face of the cube
         const leaning = new Set<number>()
         for (const v of moved) {
@@ -152,12 +150,12 @@ export default class Planet {
         }
         for (const v of leaning) this.shadeVertex(this.geometry, v)
         const normals = this.geometry.getAttribute('normal') as THREE.BufferAttribute
-        const from = atEdge ? 0 : Math.max(0, first - side), to = atEdge ? heights.length - 1 : Math.min(heights.length - 1, last + side)
-        normals.addUpdateRange(from * 3, (to - from + 1) * 3)
+        if (atEdge) normals.addUpdateRange(0, heights.length * 3)
+        else for (const [from, to] of stretches(moved, side)) normals.addUpdateRange(from * 3, (Math.min(heights.length, to + 1) - from) * 3)
         normals.needsUpdate = true
         for (const name of ['position', 'color']) {
             const attribute = this.geometry.getAttribute(name) as THREE.BufferAttribute
-            attribute.addUpdateRange(first * 3, (last - first + 1) * 3)
+            for (const [from, to] of stretches(moved, 0)) attribute.addUpdateRange(from * 3, (to - from + 1) * 3)
             attribute.needsUpdate = true
         }
     }
@@ -259,4 +257,15 @@ export default class Planet {
             ;(mesh.material as THREE.Material).dispose()
         })
     }
+}
+
+/** Splits sorted vertex numbers into the few stretches that have to go to the graphics card, each `margin` wider at both ends. */
+function stretches(vertices: number[], margin: number): [number, number][] {
+    const out: [number, number][] = []
+    for (const v of vertices) {
+        const last = out[out.length - 1]
+        if (last && v - margin - last[1] < 4000) last[1] = v + margin
+        else out.push([Math.max(0, v - margin), v + margin])
+    }
+    return out
 }

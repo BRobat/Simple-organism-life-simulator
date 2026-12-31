@@ -52,8 +52,8 @@ export class Heightmap implements TerrainData {
 
     // result of the last locate()
     private vertex = 0;
-    private fu = 0;
-    private fv = 0;
+    protected fu = 0;
+    protected fv = 0;
     /** Index of the cell found by the last heightAt(). */
     cell = 0;
 
@@ -108,6 +108,9 @@ export class Terrain extends Heightmap {
     /** Counts changes of the heights, so that others know when to refresh. */
     version = 0;
     maxHeight = 0;
+    /** Cells where critters have moved earth since the last clearEdits(). Kept apart from `version`, since this goes on all the time. */
+    readonly edited: Uint8Array;
+    edits = 0;
 
     /** Directions of all vertices and cell centres, three numbers each. */
     readonly vertexDirections: Float32Array;
@@ -126,6 +129,7 @@ export class Terrain extends Heightmap {
         this.vertexDirections = directions(n + 1, (k) => 2 * k / n - 1);
         this.cellDirections = directions(n, (k) => (2 * k + 1) / n - 1);
         this.climate = new Float32Array(cells);
+        this.edited = new Uint8Array(cells);
         this.cold = new Float32Array(cells);
         this.generate(settings);
         this.ceiling = Math.max(this.maxHeight, 1.8 * this.scale);
@@ -250,6 +254,35 @@ export class Terrain extends Heightmap {
         // written only now, since smoothing reads the neighbours
         for (let k = 0; k < dabs.length; k += 2) this.setHeight(dabs[k], dabs[k + 1]);
         this.changed(at, size);
+    }
+
+    /**
+     * Moves a little earth around one spot, by hand, towards the height `target`. Returns how much has moved.
+     * It only looks at the few vertices around, where sculpt() goes through all of them. The edges of the cube's faces,
+     * where vertices exist more than once, are left alone.
+     */
+    dig(x: number, y: number, z: number, target: number, step: number): number {
+        const h = this.heightAt(x, y, z), n = this.resolution, side = n + 1, inFace = this.cell % (n * n);
+        const i = inFace % n, j = Math.floor(inFace / n);
+        if (i < 3 || j < 3 || i > n - 5 || j > n - 5 || Math.abs(target - h) < 0.008) return 0;
+        const cell = this.cell, vertex = Math.floor(cell / (n * n)) * side * side + (j + Math.round(this.fv)) * side + i + Math.round(this.fu);
+        let moved = 0;
+        for (let b = -1; b <= 1; b++) {
+            for (let a = -1; a <= 1; a++) {
+                const v = vertex + b * side + a, limit = step / (1 + a * a + b * b);
+                const change = Math.max(-limit, Math.min(limit, target - this.heights[v]));
+                this.setHeight(v, this.heights[v] + change);
+                moved += Math.abs(change);
+            }
+        }
+        for (let b = -2; b <= 2; b++) {
+            for (let a = -2; a <= 2; a++) {
+                this.updateClimate(cell + b * n + a);
+                this.edited[cell + b * n + a] = 1;
+            }
+        }
+        this.edits++;
+        return moved;
     }
 
     /**

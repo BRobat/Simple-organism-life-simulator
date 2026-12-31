@@ -1,5 +1,6 @@
 import { PLANT_STRIDE } from './body.ts';
 import { ITEM_STRIDE } from './items.ts';
+import { STRUCTURE_STRIDE } from './structures.ts';
 import type { FromWorker, ToWorker } from './protocol.ts';
 import { Simulation, TICKS_PER_SECOND } from './simulation.ts';
 import { STRIDE, SnapshotWriter, describe, pick, successor, trace } from './snapshot.ts';
@@ -10,6 +11,8 @@ const SNAPSHOT_MS = 1000 / 30;
 const GROUND_MS = 500;
 const PLANTS_MS = 250;
 const HEIGHTS_MS = 60;
+/** What critters dig is little and goes on all the time. */
+const EARTH_MS = 1500;
 
 const post = (message: FromWorker, transfer: Transferable[] = []) =>
     (self as unknown as Worker).postMessage(message, transfer);
@@ -25,7 +28,7 @@ let plantBuffers: ArrayBuffer[] = [];
 
 let last = 0, owed = 0, lastSnapshot = 0, lastGround = 0, lastPlants = 0, lastHeights = 0;
 let dirty = true, dirtyPlants = true;
-let terrainVersion = 0;
+let terrainVersion = 0, earth = 0;
 let rate = 0, rateTicks = 0, rateSince = 0;
 
 self.onmessage = (event: MessageEvent<ToWorker>) => {
@@ -34,6 +37,7 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
         simulation = new Simulation(message.settings);
         writer = new SnapshotWriter(simulation);
         terrainVersion = simulation.terrain.version;
+        earth = 0;
         speed = message.speed;
         const bodies = message.settings.maxPopulation + simulation.capacity, plants = simulation.capacity;
         const bytes = bodies * STRIDE * 4, plantBytes = plants * PLANT_STRIDE * 4;
@@ -57,7 +61,7 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
         else simulation.disasters.strike(message.at, message.size);
         dirty = true;
     } else if (message.type === 'release') {
-        simulation.release(message.kind, message.at, message.size, message.count, selected, message.design);
+        simulation.release(message.kind, message.at, message.size, message.count, selected, message.design, message.memes);
         dirty = dirtyPlants = true;
     } else if (message.type === 'follow') {
         following = message.on;
@@ -120,6 +124,13 @@ function loop(): void {
             lying[o + 3] = items.kind[id] + id * 0.618034 % 1;
         }
         post({ type: 'items', items: lying, room: items.capacity }, [lying.buffer]);
+        const { structures: huts } = s, standing = new Float32Array(huts.count * STRUCTURE_STRIDE);
+        for (let k = 0; k < huts.count; k++) {
+            const id = huts.ids[k];
+            standing.set([huts.x[id], huts.y[id], huts.z[id], huts.wood[id], huts.stone[id], huts.store[id] / huts.room(id), huts.sign[id],
+                huts.uid[id] * 0.618034 % 1], k * STRUCTURE_STRIDE);
+        }
+        post({ type: 'structures', structures: standing, room: huts.capacity }, [standing.buffer]);
         const { soil, patchOf } = s;
         // full at rich volcanic soil
         const ground = Uint8Array.from(patchOf, (patch) => Math.min(255, soil[patch] * 160));
@@ -127,7 +138,8 @@ function loop(): void {
         const moisture = Uint8Array.from(s.terrain.moisture, (v) => v * 255);
         post({ type: 'ground', soil: ground, moisture, heat }, [ground.buffer, moisture.buffer, heat.buffer]);
     }
-    if (s.terrain.version !== terrainVersion && done - lastHeights > HEIGHTS_MS) {
+    if ((s.terrain.version !== terrainVersion && done - lastHeights > HEIGHTS_MS) || (s.earth !== earth && done - lastHeights > EARTH_MS)) {
+        earth = s.earth;
         lastHeights = done;
         terrainVersion = s.terrain.version;
         dirtyPlants = true;

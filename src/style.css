@@ -509,6 +509,16 @@ input[type="checkbox"] {
 
 .builder-genes {
     overflow-y: auto;
+    max-height: min(400px, 60dvh);
+
+    .builder-title {
+        padding-top: 8px;
+        font-weight: 600;
+    }
+
+    input:disabled {
+        opacity: 0.35;
+    }
 
     .slider {
         justify-content: space-between;
@@ -636,6 +646,10 @@ input[type="checkbox"] {
     .builder-view canvas {
         flex: none;
         height: 30dvh;
+    }
+
+    .builder-genes {
+        max-height: none;
     }
 
     .inputs-box {

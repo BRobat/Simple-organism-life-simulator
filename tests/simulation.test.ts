@@ -5,6 +5,7 @@ import { BUDGETED, G, GENE_COUNT, PLANT_BUDGETED, ROOTED, SAFE_LAND, SAFE_SWIM, 
 import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
 import { M, MEME_COUNT, bend, samePeople } from '../src/Engine/Simulation/culture.ts';
+import { MAX_WOOD } from '../src/Engine/Simulation/structures.ts';
 import { Item, bitOf } from '../src/Engine/Simulation/items.ts';
 import { Random } from '../src/Engine/Simulation/random.ts';
 import { PLANT_STRIDE } from '../src/Engine/Simulation/body.ts';
@@ -705,4 +706,73 @@ test('culture bends instinct as far as the brain allows, and friends share food 
     };
     assert.equal(share(0), 0);
     assert.ok(share(0.9) > 0);
+});
+
+/** A village of critters that know how to build, on a planet with trees. */
+const village = (memes: Partial<Record<keyof typeof M, number>>, genes: Record<string, number> = {}) => {
+    const s = new Simulation(settings({ seed: 4, organisms: 0, disease: 0, volcanoes: 0 }));
+    const culture = new Float32Array(MEME_COUNT).fill(-1);
+    culture[M.sign] = 0.4;
+    for (const name in memes) culture[M[name as keyof typeof M]] = memes[name as keyof typeof M]!;
+    const design = genome({ hands: 0.8, upright: 0.7, brain: 0.8, diet: 0.1, armor: 0, attack: 0, climbing: 0.1, swimming: 0.1, photosynthesis: 0.05, aggression: 0.1, ...genes });
+    return { s, release: (at: [number, number, number]) => s.release('design', at, 1.2, 40, 0, design, culture) };
+};
+
+test('a design can come with a culture, but not without a brain', () => {
+    for (const [brain, expected] of [[0.8, 0.9], [0, -1]]) {
+        const { s, release } = village({ building: 0.9 }, { brain });
+        const before = s.population;
+        release(lowland(s));
+        for (const i of s.alive.subarray(before, s.population)) assert.ok(Math.abs(s.memes[i * MEME_COUNT + M.building] - expected) < 1e-6);
+    }
+});
+
+test('builders put up huts and mend them, others do not, and empty huts fall apart', () => {
+    const idle = village({});
+    idle.release(lowland(idle.s));
+    run(idle.s, 300);
+    assert.equal(idle.s.structures.count, 0);
+
+    const { s, release } = village({ building: 0.95, storing: 0.9 });
+    release(lowland(s));
+    run(s, 2500);
+    const { structures: huts } = s;
+    assert.ok(huts.count > 2, `${huts.count} huts`);
+    for (const id of huts.ids.subarray(0, huts.count)) {
+        assert.ok(huts.wood[id] > 0 && huts.wood[id] <= MAX_WOOD && huts.store[id] >= 0 && huts.store[id] <= huts.room(id) + 40);
+        const h = s.terrain.heightAt(huts.x[id], huts.y[id], huts.z[id]);
+        assert.ok(h > -0.03 && Math.abs(Math.hypot(huts.x[id], huts.y[id], huts.z[id]) - s.terrain.radius - h) < 0.05, 'stands on the ground');
+    }
+    assert.ok(Array.from(s.alive.subarray(0, s.population)).some((i) => s.shelter[i] > 0), 'somebody is at home');
+
+    for (const i of s.alive.slice(0, s.population)) if (!s.traits.rooted[i]) s.hp[i] = 0;
+    for (const id of huts.ids.subarray(0, huts.count)) huts.wood[id] = Math.min(huts.wood[id], 1);
+    run(s, 4000);
+    assert.equal(huts.count, 0, 'ruins are gone');
+});
+
+test('a hut shelters its people, and drowns when the ground sinks', () => {
+    const { s, release } = village({ building: 0.95 });
+    const at = lowland(s);
+    release(at);
+    run(s, 1500);
+    const count = s.structures.count, id = s.structures.ids[0], { x, y, z } = s.structures, length = Math.hypot(x[id], y[id], z[id]);
+    assert.ok(count > 0);
+    s.sculpt('lower', [x[id] / length, y[id] / length, z[id] / length], 1, 2);
+    assert.ok(s.structures.count < count);
+});
+
+test('critters move earth without leaving cracks, and everybody stays on the ground', () => {
+    const { s, release } = village({ building: 0.95, earthworks: 0.95 }), before = s.terrain.heights.slice();
+    release(lowland(s));
+    run(s, 2560);
+    assert.ok(s.earth > 1, `moved ${s.earth}`);
+    assert.ok(s.terrain.heights.some((h, v) => h !== before[v]));
+    allOnGround(s);
+    // vertices on the edges of the cube's faces exist more than once, so they must not move
+    const { terrain } = s, side = terrain.resolution + 1;
+    for (let v = 0; v < before.length; v++) {
+        const a = v % side, b = Math.floor(v / side) % side;
+        if (a === 0 || b === 0 || a === side - 1 || b === side - 1) assert.equal(terrain.heights[v], before[v]);
+    }
 });

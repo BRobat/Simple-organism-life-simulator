@@ -4,6 +4,7 @@ import Planet from './planet.ts'
 import Critters from './critters.ts'
 import Plants from './plants.ts'
 import GroundItems from './items.ts'
+import Huts from './structures.ts'
 import DisasterEffects from './disasters.ts'
 import LightSource from './light.ts'
 import Sun from './sun.ts'
@@ -28,6 +29,7 @@ export default class World {
     critters?: Critters
     plants?: Plants
     items?: GroundItems
+    huts?: Huts
     effects?: DisasterEffects
     disasters: DisasterState[] = []
 
@@ -86,6 +88,9 @@ export default class World {
         } else if (message.type === 'items') {
             this.items ??= new GroundItems(this.scene, message.room)
             this.items.set(message.items)
+        } else if (message.type === 'structures') {
+            this.huts ??= new Huts(this.scene, message.room)
+            this.huts.set(message.structures)
         } else if (message.type === 'plants') {
             this.plants?.setSnapshot(new Float32Array(message.buffer), message.count)
             this.send({ type: 'recycle', buffer: message.buffer, plants: true }, [message.buffer])
@@ -120,8 +125,8 @@ export default class World {
     }
 
     /** Copies are made of the selected critter, and a design needs its genes. */
-    release(kind: Release, at: THREE.Vector3, size: number, count: number, design?: Float32Array): void {
-        this.send({ type: 'release', kind, at: at.toArray(), size, count, design })
+    release(kind: Release, at: THREE.Vector3, size: number, count: number, design?: Float32Array, memes?: Float32Array): void {
+        this.send({ type: 'release', kind, at: at.toArray(), size, count, design, memes })
     }
 
     sculpt(brush: Brush, at: THREE.Vector3, size: number, amount: number, target: number): void {
@@ -172,8 +177,9 @@ export default class World {
         this.critters?.dispose()
         this.plants?.dispose()
         this.items?.dispose()
+        this.huts?.dispose()
         this.effects?.dispose()
-        this.planet = this.critters = this.plants = this.items = this.effects = this.worker = undefined
+        this.planet = this.critters = this.plants = this.items = this.huts = this.effects = this.worker = undefined
         this.disasters = []
     }
 }

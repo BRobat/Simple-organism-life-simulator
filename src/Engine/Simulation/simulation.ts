@@ -5,6 +5,7 @@ import { M, MEME_COUNT, bend, copyMeme, inventMeme, reason, samePeople } from '.
 import type { MemeName } from './culture.ts';
 import { Grid } from './grid.ts';
 import { Item, Items, bitOf } from './items.ts';
+import { MAX_STONE, MAX_WOOD, Structures } from './structures.ts';
 import { Random } from './random.ts';
 import { Terrain } from './terrain.ts';
 import type { Brush, Vec3 } from './terrain.ts';
@@ -110,7 +111,7 @@ const RECOVERED_TICKS = 1500;  // protected after getting well
 // Things and what they are used for. Everybody has to find out alone, or see somebody else do it.
 const ITEM_DENSITY = 1.2;      // most of them per unit of area
 const STONES_APPEAR = 0.5;     // per tick, when there are none
-const STICK_FALLS = 0.004;     // chance per stride of a grown tree
+const STICK_FALLS = 0.007;     // chance per stride of a grown tree
 const BONE_REMAINS = 0.35;     // chance per carcass
 const STICK_LIFE = 7000;
 const BONE_LIFE = 5000;
@@ -124,6 +125,22 @@ const STONE_CRACKS = 0.7;      // share of the armor it takes away
 const EASY = 10;                // hitting with a bone is so obvious that it is found out this much faster
 const STICK_REACH = 0.7;
 const BONE_FORCE = 1;          // that much more damage
+
+// Huts, and shaping the land around them.
+const HUT_DENSITY = 0.3;       // most of them per unit of area
+const HUT_SPACING = 0.55;
+const HOME_RANGE = 2.2;        // how far away a home is still a home
+const INSIDE = 0.35;
+const ABANDONED = 600;         // ticks that a hut has to stand empty before others may move in
+const BREAKS_OFF = 0.03;       // chance per bite of a tree that a builder takes a stick with it
+const FOUNDING = 0.02;         // chance per look around to start a hut, with a stick in hand
+const WOOD_LASTS = 5000;       // ticks per stick, and per stone
+const STONE_LASTS = 20000;
+const STORE_ROT = 0.0002;      // per tick
+const DIG_STEP = 0.02;
+const DIG_CHANCE = 0.4;       // per look around
+const DIG_COST = 2.5;          // energy per unit of height
+const EDIT_INTERVAL = 64;
 
 /** Critters whose colors differ less than this are one species. */
 export const KIN_DISTANCE_SQ = 0.16 ** 2;
@@ -229,6 +246,16 @@ export class Simulation {
     readonly usedAt: Int32Array;
     /** The item it is on its way to, or -1. */
     private readonly wanted: Int32Array;
+    readonly structures: Structures;
+    /** The hut an animal lives in, or -1, and how well that shelters it right now, from weather and from enemies. */
+    readonly home: Int32Array;
+    private readonly homeUid: Int32Array;
+    readonly shelter: Float32Array;
+    private readonly guard: Float32Array;
+    /** Huts ever built, energy put into stores, earth moved. */
+    built = 0;
+    stored = 0;
+    earth = 0;
     /** What everybody has picked up from others, MEME_COUNT values each, see culture.ts. */
     readonly memes: Float32Array;
     /** Memes thought up and taken over from others, meals given away, seeds sown with care. */
@@ -302,6 +329,9 @@ export class Simulation {
         this.meat = f(); this.corpseMeat = f(); this.corpseRadius = f(); this.corpseColor = f(n * 3); this.corpseBody = f(n * BODY_SHAPE);
         this.holding = new Uint8Array(n); this.knows = new Uint8Array(n);
         this.memes = new Float32Array(n * MEME_COUNT).fill(-1);
+        this.home = new Int32Array(n).fill(-1); this.homeUid = new Int32Array(n);
+        this.shelter = f(); this.guard = f();
+        this.structures = new Structures(Math.ceil(HUT_DENSITY * 4 * Math.PI * settings.radius ** 2), settings.radius + this.terrain.ceiling + 0.1);
         this.usedAt = new Int32Array(n).fill(-SHOWING); this.wanted = new Int32Array(n).fill(-1);
         this.items = new Items(Math.ceil(ITEM_DENSITY * 4 * Math.PI * settings.radius ** 2), settings.radius + this.terrain.ceiling + 0.1);
         this.ripe = f(); this.carried = new Int16Array(n); this.seeds = f(n * GENE_COUNT); this.seedGeneration = new Int32Array(n);
@@ -360,10 +390,11 @@ export class Simulation {
 
     /**
      * Releases up to `count` critters around a place, a direction of length 1. All but `mixed` are one family,
-     * which suits the place: swimmers in water, walkers on land. `parent` is the uid to make copies of, and `design` the genes of someone made in the builder.
+     * which suits the place: swimmers in water, walkers on land. `parent` is the uid to make copies of, and `design` the genes of someone made in the builder,
+     * with the `memes` they start out with.
      * Returns how many there was room for.
      */
-    release(kind: Release, at: Vec3, size: number, count: number, parent = 0, design?: Float32Array): number {
+    release(kind: Release, at: Vec3, size: number, count: number, parent = 0, design?: Float32Array, memes?: Float32Array): number {
         const { random, terrain, genes } = this, { settings } = this;
         const original = kind === 'copies' ? this.uid.subarray(0, this.capacity).indexOf(parent) : -1;
         if (kind === 'copies' && (parent <= 0 || original < 0)) return 0;
@@ -387,6 +418,7 @@ export class Simulation {
                 if (original >= 0 || terrain.heightAt(x, y, z) < 0 === wet) break;
             }
             this.spawn(i, x, y, z, 1, 0.6);
+            if (kind === 'design' && memes?.length === MEME_COUNT && reason(this.traits.wits[i]) > 0) this.memes.set(memes, i * MEME_COUNT);
             this.age[i] = random.next() * 0.3 * this.traits.lifespan[i];
         }
         return released;
@@ -401,6 +433,8 @@ export class Simulation {
         if (traits.rooted) this.plants++;
         this.ripe[i] = this.carried[i] = 0;
         this.holding[i] = this.knows[i] = 0;
+        this.home[i] = -1;
+        this.shelter[i] = this.guard[i] = 0;
         this.memes.fill(-1, i * MEME_COUNT, (i + 1) * MEME_COUNT);
         this.usedAt[i] = -SHOWING;
         this.wanted[i] = -1;
@@ -467,6 +501,8 @@ export class Simulation {
         this.weather();
         this.decay();
         this.scatter();
+        this.weatherHuts();
+        if (this.tick % EDIT_INTERVAL === 0) this.settleEdits();
 
         // The grid may lag a few ticks: queries test real positions, and nobody gets far in that time.
         if (this.tick % THINK_INTERVAL === 1) {
@@ -474,7 +510,7 @@ export class Simulation {
             this.gridIds.set(this.dead.subarray(0, this.corpses), count);
             this.grid.build(this.gridIds, count + this.corpses, this.x, this.y, this.z);
         }
-        if (this.tick % PLANT_GRID_INTERVAL === 2) this.items.index();
+        if (this.tick % PLANT_GRID_INTERVAL === 2) { this.items.index(); this.structures.index(); }
         // a slot may have changed hands since then, which whoever reads the grid has to check
         if (this.tick % PLANT_GRID_INTERVAL === 1) this.plantGrid.build(this.gridIds, this.gather(1), this.x, this.y, this.z);
 
@@ -527,6 +563,76 @@ export class Simulation {
             if (h < 0) { items.removeAt(k); continue; }
             items.x[id] = x * r; items.y[id] = y * r; items.z[id] = z * r;
         }
+        this.settleHuts();
+    }
+
+    /** Huts follow the ground, and are lost when it sinks into the sea. */
+    private settleHuts(): void {
+        const { structures: s, terrain } = this;
+        for (let k = s.count - 1; k >= 0; k--) {
+            const id = s.ids[k], h = terrain.heightAt(s.x[id], s.y[id], s.z[id]);
+            if (h < -0.03) { this.collapse(k); continue; }
+            const r = (terrain.radius + h) / Math.sqrt(s.x[id] ** 2 + s.y[id] ** 2 + s.z[id] ** 2);
+            s.x[id] *= r; s.y[id] *= r; s.z[id] *= r;
+            s.height[id] = h;
+        }
+    }
+
+    /** Puts everybody and everything back on the ground where critters have moved it. */
+    private settleEdits(): void {
+        const { terrain, items } = this, { edited } = terrain;
+        if (terrain.edits === 0) return;
+        for (let k = 0; k < this.population; k++) {
+            const i = this.alive[k];
+            if (edited[this.cell[i]]) this.place(i, this.x[i], this.y[i], this.z[i]);
+        }
+        for (let k = 0; k < this.corpses; k++) {
+            const id = this.dead[k];
+            if (!edited[this.cell[id]]) continue;
+            const x = this.x[id], y = this.y[id], z = this.z[id];
+            const r = (terrain.radius + Math.max(0, terrain.heightAt(x, y, z))) / Math.sqrt(x * x + y * y + z * z);
+            this.x[id] = x * r; this.y[id] = y * r; this.z[id] = z * r;
+        }
+        for (let k = items.count - 1; k >= 0; k--) {
+            const id = items.ids[k], x = items.x[id], y = items.y[id], z = items.z[id], h = terrain.heightAt(x, y, z);
+            if (!edited[terrain.cell]) continue;
+            if (h < 0) { items.removeAt(k); continue; }
+            const r = (terrain.radius + h) / Math.sqrt(x * x + y * y + z * z);
+            items.x[id] = x * r; items.y[id] = y * r; items.z[id] = z * r;
+        }
+        this.settleHuts();
+        edited.fill(0);
+        terrain.edits = 0;
+    }
+
+    /** Huts fall apart unless somebody keeps mending them, and fire takes them at once. */
+    private weatherHuts(): void {
+        const { structures: s, terrain } = this;
+        for (let k = s.count - 1 - this.tick % 64; k >= 0; k -= 64) {
+            const id = s.ids[k];
+            // nobody sweeps the leaves out of an empty one
+            const neglect = this.tick - s.usedAt[id] > ABANDONED ? 3 : 1;
+            s.wood[id] -= 64 / WOOD_LASTS * neglect * (0.5 + 0.5 * s.comfort(id));
+            s.stone[id] = Math.max(0, s.stone[id] - 64 / STONE_LASTS);
+            const rotten = s.store[id] * STORE_ROT * 64;
+            terrain.heightAt(s.x[id], s.y[id], s.z[id]);
+            s.store[id] -= rotten;
+            this.litterAt(terrain.cell, rotten);
+            if (s.wood[id] <= 0.3 || this.disasters.heat[terrain.cell] > BURNING) this.collapse(k);
+        }
+    }
+
+    /** What was in the store rots, and the stones lie around again. */
+    private collapse(k: number): void {
+        const { structures: s, terrain, random } = this, id = s.ids[k];
+        terrain.heightAt(s.x[id], s.y[id], s.z[id]);
+        this.litterAt(terrain.cell, s.store[id]);
+        for (let c = Math.floor(s.stone[id]); c > 0; c--) {
+            const x = s.x[id] + random.signed() * 0.15, y = s.y[id] + random.signed() * 0.15, z = s.z[id] + random.signed() * 0.15;
+            const h = terrain.heightAt(x, y, z), r = (terrain.radius + h) / Math.sqrt(x * x + y * y + z * z);
+            if (h > 0) this.items.add(Item.STONE, x * r, y * r, z * r, STONE_LIFE);
+        }
+        s.removeAt(k);
     }
 
     /** Distance along the surface from a body to a direction of length 1. */
@@ -644,12 +750,102 @@ export class Simulation {
             const use = kind === Item.STICK ? plants : kind === Item.STONE ? 0.5 * plants + 0.7 * meat : meat + 0.3 * brave;
             worth[kind] = use * (this.knows[i] & bitOf(kind) ? 1 : 0.6 * curious);
         }
+        const builds = this.habit(i, 'building');
+        if (builds > 0) {
+            const home = this.homeOf(i), { structures: s } = this;
+            if (home < 0 || s.wood[home] < MAX_WOOD - 1) worth[Item.STICK] += builds;
+            if (home >= 0 && s.stone[home] < MAX_STONE - 1) worth[Item.STONE] += builds;
+        }
         return worth;
     }
 
     /** Fear, courage and the like: instinct, bent by culture. */
     private temper(i: number, gene: number, meme: MemeName): number {
         return bend(this.genes[i * GENE_COUNT + gene], this.memes[i * MEME_COUNT + M[meme]], reason(this.traits.wits[i]));
+    }
+
+    /** The hut it lives in, as long as that stands and belongs to its people, or -1. */
+    homeOf(i: number): number {
+        const home = this.home[i], { structures: s } = this;
+        if (home < 0) return -1;
+        if (s.uid[home] !== this.homeUid[i] || !samePeople(s.sign[home], this.memes[i * MEME_COUNT + M.sign])) return this.home[i] = -1;
+        return home;
+    }
+
+    private settleIn(i: number, home: number): void {
+        this.home[i] = home;
+        if (home >= 0) this.homeUid[i] = this.structures.uid[home];
+    }
+
+    /** Life in and around a hut: building, storing, eating from the store. Returns the hut it wants to go to now, or -1. */
+    private homeLife(i: number, hunger: number, dark: boolean): number {
+        const { structures: s, random, energy, traits: t } = this, px = this.x[i], py = this.y[i], pz = this.z[i];
+        const sign = this.memes[i * MEME_COUNT + M.sign], builds = this.habit(i, 'building'), kind = this.holding[i];
+        let home = this.homeOf(i);
+        if (home < 0) {
+            if (random.next() < 0.15) {
+                home = s.nearest(px, py, pz, HOME_RANGE, sign, this.tick - ABANDONED);
+                this.settleIn(i, home);
+                // who moves into an empty hut paints it anew
+                if (home >= 0) s.sign[home] = sign;
+            }
+            // nobody around has one, so somebody has to begin
+            if (home < 0 && kind === Item.STICK && this.height[i] > 0.02 && random.next() < FOUNDING * builds && s.nearest(px, py, pz, HUT_SPACING) < 0) {
+                home = s.found(px, py, pz, this.height[i], sign, this.tick);
+                if (home < 0) return -1;
+                this.settleIn(i, home);
+                this.holding[i] = 0;
+                this.built++;
+            }
+            if (home < 0) return -1;
+        }
+        const d = Math.sqrt((s.x[home] - px) ** 2 + (s.y[home] - py) ** 2 + (s.z[home] - pz) ** 2);
+        if (d > HOME_RANGE * 1.5) return this.home[i] = -1;
+        const missing = kind === Item.STICK ? s.wood[home] < MAX_WOOD - 1 : kind === Item.STONE && s.stone[home] < MAX_STONE - 1;
+        const delivers = builds > 0 && missing;
+        if (d < INSIDE) {
+            s.usedAt[home] = this.tick;
+            this.shelter[i] = s.comfort(home);
+            this.guard[i] = Math.min(1, s.stone[home] / MAX_STONE);
+            if (delivers) {
+                if (kind === Item.STICK) s.wood[home]++; else s.stone[home]++;
+                this.holding[i] = 0;
+            }
+            if (hunger < 0.4) {
+                const gift = Math.min(0.15 * this.habit(i, 'storing') * energy[i], s.room(home) - s.store[home]);
+                if (gift > 0) { energy[i] -= gift; s.store[home] += gift; this.stored += gift; }
+            } else if (hunger > 0.55 && s.store[home] > 0) {
+                const meal = Math.min(0.15 * t.maxEnergy[i], s.store[home]);
+                s.store[home] -= meal;
+                energy[i] += meal;
+            }
+        }
+        const wants = delivers || (dark && hunger < 0.8) || this.sick[i] > 0 || (hunger > 0.5 && s.store[home] > 4);
+        return wants && d > INSIDE * 0.6 ? home : -1;
+    }
+
+    /**
+     * Shapes the land to its own taste. Who walks levels the ground around home and fills up the shallows there,
+     * and swimmers dig the shore away.
+     */
+    private shapeLand(i: number, hx: number, hy: number, hz: number): void {
+        const { random, terrain, structures: s, traits: t } = this, effort = this.habit(i, 'earthworks');
+        if (effort <= 0 || random.next() >= DIG_CHANCE * effort) return;
+        const ahead = 0.05 + 0.2 * random.next();
+        const x = this.x[i] + hx * ahead + random.signed() * 0.12, y = this.y[i] + hy * ahead + random.signed() * 0.12, z = this.z[i] + hz * ahead + random.signed() * 0.12;
+        const h = terrain.heightAt(x, y, z);
+        let target: number;
+        if (t.swim[i] > SAFE_LAND) {
+            if (this.height[i] >= 0 || h < -0.25 || h > 0.2) return;
+            target = -0.3;
+        } else {
+            const home = this.homeOf(i);
+            if (home < 0 || h < -0.4 || (s.x[home] - x) ** 2 + (s.y[home] - y) ** 2 + (s.z[home] - z) ** 2 > 1.1) return;
+            target = Math.max(0.06, s.height[home]);
+        }
+        const moved = terrain.dig(x, y, z, target, DIG_STEP);
+        this.earth += moved;
+        this.energy[i] = Math.max(0, this.energy[i] - moved * DIG_COST);
     }
 
     /** How strongly it keeps a habit that no gene knows of. */
@@ -941,12 +1137,30 @@ export class Simulation {
             wx += hx * 0.5 + sx * turn; wy += hy * 0.5 + sy * turn; wz += hz * 0.5 + sz * turn;
         }
 
+        this.shelter[i] = this.guard[i] = 0;
+        if (sign >= 0 && activity !== Activity.FLEE && activity !== Activity.FIGHT && activity !== Activity.HUNT) {
+            const calm = activity === Activity.WANDER || activity === Activity.REST;
+            const home = this.homeLife(i, hunger, this.light(px, pz, r) === 0);
+            if (home >= 0 && (calm || hunger < 0.4 || (this.structures.store[home] > 4 && hunger > 0.5) || (hunger < 0.8 && this.light(px, pz, r) === 0))) {
+                const { structures: s } = this, dx = s.x[home] - px, dy = s.y[home] - py, dz = s.z[home] - pz;
+                const d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-4;
+                wx += dx / d * 3; wy += dy / d * 3; wz += dz / d * 3;
+                throttle = Math.max(throttle, 0.5);
+                if (activity !== Activity.FEED) activity = Activity.WANDER;
+            } else if (this.shelter[i] > 0 && hunger < 0.8 && this.light(px, pz, r) === 0) {
+                // nothing to do but sleep
+                activity = Activity.REST;
+                throttle = 0;
+            }
+            if (hunger < 0.65) this.shapeLand(i, hx, hy, hz);
+        }
+
         // empty hands look for something to pick up, unless there is something more urgent
         if (t.grasp[i] > 0 && (activity === Activity.WANDER || activity === Activity.REST || activity === Activity.GRAZE || activity === Activity.FEED)) {
             const { items } = this;
             if (this.holding[i] > 0) {
                 // what turns out to be no use is dropped again
-                if (this.knows[i] & bitOf(this.holding[i]) ? false : random.next() < 0.004) {
+                if (this.knows[i] & bitOf(this.holding[i]) || (this.home[i] >= 0 && this.habit(i, 'building') > 0) ? false : random.next() < 0.004) {
                     this.drop(this.holding[i], i, BONE_LIFE);
                     this.holding[i] = 0;
                 }
@@ -1066,7 +1280,7 @@ export class Simulation {
         const pace = t.pace[i], maxEnergy = t.maxEnergy[i];
         const body = growth[i] * growth[i];              // current share of adult mass
         const appetite = t.appetite[i] * growth[i];
-        let e = energy[i] - UPKEEP * t.upkeep[i] * body * (this.activity[i] === Activity.REST ? 0.5 : 1);
+        let e = energy[i] - UPKEEP * t.upkeep[i] * body * (this.activity[i] === Activity.REST ? 0.5 * (1 - 0.4 * this.shelter[i]) : 1);
 
         // income
         if (e < maxEnergy) {
@@ -1119,7 +1333,7 @@ export class Simulation {
             if (hp[i] <= 0) { energy[i] = 0; return Cause.HUNGER; }
         } else {
             const full = t.maxHp[i] * growth[i];
-            if (hp[i] < full && e > maxEnergy * 0.2 && this.sick[i] <= 0) { hp[i] = Math.min(full, hp[i] + 0.05 * pace); e -= 0.03 * pace; }
+            if (hp[i] < full && e > maxEnergy * 0.2 && this.sick[i] <= 0) { hp[i] = Math.min(full, hp[i] + 0.05 * pace * (1 + 2 * this.shelter[i])); e -= 0.03 * pace; }
             if (growth[i] < 1) {
                 if (e > maxEnergy * 0.15) {
                     const grown = Math.min(1 - growth[i], 0.0015 * pace);
@@ -1164,7 +1378,7 @@ export class Simulation {
         // kin around the victim get in the way
         if (t.armor[j] > 0.2) this.use(i, Item.STONE, 1);
         const force = this.use(i, Item.BONE, 1) ? 1 + BONE_FORCE * this.skill(i) : 1;
-        const damage = t.damage[i] * force * this.growth[i] * (1 - this.armorAgainst(i, j)) / (1 + 0.1 * social * Math.min(8, this.kin[j]));
+        const damage = t.damage[i] * force * this.growth[i] * (1 - this.armorAgainst(i, j)) * (1 - 0.6 * this.guard[j]) / (1 + 0.1 * social * Math.min(8, this.kin[j]));
         this.hp[j] -= damage;
         this.alarm[j] = ALARM_TICKS;
         // hit back if brave or strong enough, otherwise run
@@ -1198,6 +1412,8 @@ export class Simulation {
         if (this.holding[i] > 0) {
             if (t.armor[j] > 0.2) this.use(i, Item.STONE, 0.1);
             if (t.tall[j] * this.growth[j] > 2.6 * t.radius[i] * this.growth[i]) this.use(i, Item.STICK, 0.1);
+        } else if (t.tall[j] * this.growth[j] > 0.25 && t.grasp[i] > 0 && this.random.next() < BREAKS_OFF * this.habit(i, 'building')) {
+            this.holding[i] = Item.STICK;
         }
         const armor = this.armorAgainst(i, j);
         const left = this.foliage(j), full = t.maxHp[j] * this.growth[j] ** 2;
@@ -1441,7 +1657,7 @@ export class Simulation {
         const paired = partner >= 0 && this.uid[partner] !== 0;
         const litter = t.litter[i];
         // cloning works anywhere but wastes more; finding a partner is what being social buys
-        const share = 0.6 * e * (paired ? 0.9 : 0.7) / litter;
+        const share = 0.6 * e * (paired ? 0.9 : 0.7) * (1 + 0.1 * this.shelter[i]) / litter;
         const plant = t.rooted[i] === 1;
         // tall plants let their seeds fly further
         const spread = plant ? 0.2 + 0.25 * random.next() + 0.9 * t.tall[i] : 0.12;

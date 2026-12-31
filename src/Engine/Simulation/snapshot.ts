@@ -45,6 +45,11 @@ export interface Stats {
     customs: number[];
     carriers: number[];
     ideas: number;
+    /** Huts that stand, animals at home in one right now, energy in all stores, and earth moved so far. */
+    huts: number;
+    atHome: number;
+    inStore: number;
+    earth: number;
     copied: number;
     gifts: number;
     planted: number;
@@ -79,6 +84,8 @@ export interface CritterInfo {
     /** See Item, and one bit for each use it knows. */
     holding: number;
     knows: number;
+    /** The hut it lives in: sticks, stones and energy in the store. */
+    home?: { wood: number; stone: number; store: number };
     /** By MEMES, -1 for those it has not got. */
     memes: number[];
 }
@@ -127,7 +134,8 @@ export class SnapshotWriter {
     write(out: Float32Array, selected: number): { count: number; stats: Stats } {
         const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
         const { previous, phase, seen } = this;
-        let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0, holding = 0;
+        let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0, holding = 0, atHome = 0, inStore = 0;
+        for (let k = 0; k < s.structures.count; k++) inStore += s.structures.store[s.structures.ids[k]];
         const peoples = new Array<number>(PEOPLES).fill(0), customs = MEMES.map(() => 0), carriers = MEMES.map(() => 0);
         const knowing: Stats['knowing'] = [0, 0, 0];
         const plants = { tree: 0, cactus: 0, seaweed: 0, mushroom: 0, trap: 0, herb: 0 };
@@ -180,6 +188,7 @@ export class SnapshotWriter {
             else if (leaves > meat) grazers++;
             else meatEaters++;
             swimming += s.inWater[i];
+            if (s.shelter[i] > 0) atHome++;
             if (s.holding[i] > 0) holding++;
             for (let kind = 0; kind < 3; kind++) knowing[kind] += s.knows[i] >> kind & 1;
             if (s.sick[i] > 0) sick++;
@@ -213,6 +222,7 @@ export class SnapshotWriter {
                 plantBirths: s.plantBirths, plantDeaths: s.plantDeaths, plantsEaten: s.plantsEaten, tookRoot: s.tookRoot, pulledUp: s.pulledUp,
                 trees: plants.tree, cacti: plants.cactus, seaweeds: plants.seaweed, mushrooms: plants.mushroom, traps: plants.trap,
                 peoples, customs: customs.map((sum, m) => carriers[m] ? sum / carriers[m] : 0), carriers,
+                huts: s.structures.count, atHome, inStore, earth: s.earth,
                 ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted,
                 holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: [s.items.counts[1], s.items.counts[2], s.items.counts[3]],
                 sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.disasters.eruptions, impacts: s.disasters.impacts,
@@ -233,6 +243,7 @@ export function describe(s: Simulation, uid: number): CritterInfo | undefined {
         generation: s.generation[i], activity: s.activity[i], sick: s.sick[i] > 0,
         plant: s.traits.rooted[i] ? plantKind(s, i) : undefined, ripe: s.ripe[i],
         holding: s.holding[i], knows: s.knows[i],
+        home: s.homeOf(i) >= 0 ? { wood: s.structures.wood[s.home[i]], stone: s.structures.stone[s.home[i]], store: s.structures.store[s.home[i]] } : undefined,
         memes: Array.from(s.memes.subarray(i * MEME_COUNT, (i + 1) * MEME_COUNT)),
     };
 }

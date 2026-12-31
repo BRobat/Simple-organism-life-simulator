@@ -10,7 +10,7 @@ export type ToWorker =
     /** A brush dab, see Terrain.sculpt(). Places are directions of length 1. */
     | { type: 'sculpt'; brush: Brush; at: Vec3; size: number; amount: number; target: number }
     | { type: 'disaster'; kind: DisasterState['kind']; at: Vec3; size: number }
-    | { type: 'release'; kind: Release; at: Vec3; size: number; count: number; design?: Float32Array }
+    | { type: 'release'; kind: Release; at: Vec3; size: number; count: number; design?: Float32Array; memes?: Float32Array }
     | { type: 'pick'; origin: Vec3; direction: Vec3 }
     /** While on, a relative is selected when the selected critter dies. */
     | { type: 'follow'; on: boolean }
@@ -23,6 +23,8 @@ export type FromWorker =
     | { type: 'ground'; soil: Uint8Array; moisture: Uint8Array; heat: Uint8Array }
     /** Everything that lies on the ground, see items.ts. */
     | { type: 'items'; items: Float32Array; room: number }
+    /** Every hut, see structures.ts. */
+    | { type: 'structures'; structures: Float32Array; room: number }
     | { type: 'plants'; buffer: ArrayBuffer; count: number }
     /** The ground has moved. */
     | { type: 'heights'; heights: Float32Array }

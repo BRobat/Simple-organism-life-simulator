@@ -45,7 +45,8 @@ export default class Preview {
         for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, () => { this.dragging = false })
     }
 
-    show(genes: Float32Array): void {
+    /** `sign` is the colour painted on it, or -1. */
+    show(genes: Float32Array, sign = -1): void {
         const traits = this.traits = express(genes)
         const inWater = traits.swim > SAFE_LAND ? 1 : 0, one = (value: number) => new Float32Array([value])
         const body: Bodies = {
@@ -72,6 +73,7 @@ export default class Preview {
             record[15] = inWater ? StateBit.WATER : 0
             writeBody(body, 0, record, 16)
             record[27] = 1
+            record[28] = sign < 0 ? 0 : 1 + sign
             this.critters.setSnapshot(record, 1)
             this.plants.setSnapshot(new Float32Array(PLANT_STRIDE), 0)
             // fins and a tail make it longer

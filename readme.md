@@ -34,6 +34,7 @@ The page only draws the snapshots it receives.
 | `simulation.ts` | behaviour, interactions, plants, soil, energy, births and deaths. The balance constants are at the top |
 | `disasters.ts` | volcanoes and meteorites: they change the heightmap, burn and spread ash |
 | `culture.ts` | memes: habits that are copied from others |
+| `structures.ts` | the huts critters build |
 | `items.ts` | stones, sticks and bones on the ground |
 | `grid.ts` | neighbour search |
 | `snapshot.ts` | packs the state for the GPU, picking, info about one critter |
@@ -80,6 +81,12 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - `fierceness`, `caution` and `togetherness` bend an instinct, the more the bigger the brain. `sharing` feeds hungry friends, `restraint` spares plants, `planting` gives seeds a better start.
 - One meme is copied at a time, with small mistakes, and replaces an old one only when the other critter is better fed. Now and then somebody invents one.
 - `sign` is the colour of a painted band. Those with about the same colour are a people and hardly attack each other.
+
+### Building
+
+- `building` makes critters with hands carry sticks and stones home. The first stick starts a hut, six finish it, and stones around it protect those inside. Huts wear out, burn, and drown when the ground sinks.
+- A hut belongs to the people whose sign its flag shows. They sleep there at night, heal faster and are harder to kill. `storing` puts spare energy in, and the hungry take it out.
+- `earthworks` moves the ground, a few vertices at a time (`Terrain.dig`): walkers level it around home and fill up shallow water, swimmers dig the shore away. It costs energy.
 
 ### Trade-offs
 

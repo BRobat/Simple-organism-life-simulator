@@ -22,6 +22,8 @@ export default class Tools {
     count = 20
     /** Genes of the critter made in the builder. */
     design?: Float32Array
+    /** The culture it comes with. */
+    memes?: Float32Array
 
     private engine: Engine
     private cursor: Cursor
@@ -87,7 +89,7 @@ export default class Tools {
         if (this.tool === 'look') return this.engine.world.select(this.ray())
         const place = this.isBrush ? undefined : this.place()
         if (!place) return
-        if (this.tool === 'spawn') this.engine.world.release(this.release, place, this.size, this.count, this.design)
+        if (this.tool === 'spawn') this.engine.world.release(this.release, place, this.size, this.count, this.design, this.memes)
         else if (this.tool === 'volcano' || this.tool === 'meteorite') this.engine.world.disaster(this.tool, place, this.size)
     }
 
