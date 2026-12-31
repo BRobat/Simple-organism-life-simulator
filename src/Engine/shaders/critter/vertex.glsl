@@ -73,7 +73,7 @@ void main() {
     // the body is narrow at the hips, and what grows on it has to follow
     float slim = 0.28 + 0.25 * swim;
     vec3 base = aBase;
-    base.xy *= 1.0 - slim * smoothstep(0.3, -1.0, base.z);
+    base.xy *= 1.0 - slim * (1.0 - smoothstep(-1.0, 0.3, base.z));
     base.y += 0.1 * base.z;
 
     int part = int(aPart + 0.5);
@@ -86,7 +86,7 @@ void main() {
 
     if (part == 0) {
         // narrow at the hips, deep at the chest
-        float hips = smoothstep(0.3, -1.0, p.z);
+        float hips = 1.0 - smoothstep(-1.0, 0.3, p.z);
         p.xy *= 1.0 - slim * hips;
         p.y += 0.1 * p.z;
         p *= body;

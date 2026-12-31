@@ -20,14 +20,14 @@ void main() {
     float diet = vTraits.z;
 
     // One flat color from the genes, a pale belly and a darker shade for the rest. Nothing else.
-    vec3 skin = pow(vColor, vec3(1.7));
+    vec3 skin = pow(max(vColor, 0.0), vec3(1.7));
     skin = mix(vec3(dot(skin, vec3(0.33))), skin, 0.8) * 0.62 + 0.03;
     vec3 dark = skin * 0.45;
     vec3 color = skin;
 
     if (part == 0) {
         color = mix(color, dark, smoothstep(0.3, 0.32, armor) * smoothstep(0.24, 0.26, vLocal.y));
-        color = mix(color, mix(skin, vec3(0.8), 0.45), smoothstep(-0.38, -0.4, vLocal.y));
+        color = mix(color, mix(skin, vec3(0.8), 0.45), 1.0 - smoothstep(-0.4, -0.38, vLocal.y));
     } else if (part == 2) {
         // plain dark eyes with a glint, and amber ones for the hunters
         vec3 eye = normalize(vLocal);

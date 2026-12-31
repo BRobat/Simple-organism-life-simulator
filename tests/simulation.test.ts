@@ -5,6 +5,7 @@ import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
 import type { SimulationSettings } from '../src/Engine/Simulation/simulation.ts';
 import { STRIDE, SnapshotWriter, describe, pick } from '../src/Engine/Simulation/snapshot.ts';
+import { beyondHorizon } from '../src/Engine/World/horizon.ts';
 import { Terrain, faceDirection } from '../src/Engine/Simulation/terrain.ts';
 
 const settings = (overrides: Partial<SimulationSettings> = {}): SimulationSettings => ({
@@ -139,6 +140,29 @@ test('clicking finds the critter under the ray, but not through the planet', () 
     assert.equal(pick(s, at(-30), at(1)), 0);
     assert.equal(describe(s, s.uid[i])?.uid, s.uid[i]);
     assert.equal(describe(s, 999), undefined);
+});
+
+test('nobody who can be seen is taken for hidden behind the horizon', () => {
+    const { terrain } = new Simulation(settings({ radius: 16, organisms: 0 }));
+    const d = terrain.vertexDirections, R = terrain.radius;
+    let hidden = 0, checked = 0;
+    for (let v = 0; v < terrain.heights.length; v += 97) {
+        const o = v * 3, r = R + Math.max(0, terrain.heights[v]);
+        // cameras low and high, all around
+        for (const far of [1.17, 1.6, 3.2]) {
+            for (let turn = 0; turn < 7; turn++) {
+                const c = [Math.cos(turn) * far * R, Math.sin(turn * 2.1) * 0.4 * far * R, Math.sin(turn) * far * R];
+                const height = Math.hypot(...c), ray = [0, 1, 2].map((k) => c[k] - d[o + k] * r), length = Math.hypot(...ray);
+                checked++;
+                if (!beyondHorizon(R, height, r, length)) continue;
+                hidden++;
+                // then the planet has to be in between: the closest approach of the line to its centre
+                const along = Math.max(0, Math.min(1, -(d[o] * ray[0] + d[o + 1] * ray[1] + d[o + 2] * ray[2]) * r / length ** 2));
+                assert.ok(Math.hypot(...[0, 1, 2].map((k) => d[o + k] * r + ray[k] * along)) < R, 'could be seen');
+            }
+        }
+    }
+    assert.ok(hidden > checked * 0.3, `still skips what is hidden: ${hidden} of ${checked}`);
 });
 
 test('land is mostly plains, with real mountains too', () => {

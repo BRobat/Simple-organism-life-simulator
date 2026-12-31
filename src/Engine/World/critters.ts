@@ -1,13 +1,14 @@
 import * as THREE from 'three'
 import { STRIDE } from '../Simulation/snapshot.ts'
 import { FAR, NEAR, createCritterGeometry } from './critter-geometry.ts'
+import { beyondHorizon } from './horizon.ts'
 import vertexShader from '../shaders/critter/vertex.glsl'
 import fragmentShader from '../shaders/critter/fragment.glsl'
 
 const ATTRIBUTES = ['aPrevious', 'aCurrent', 'aHeading', 'aColor', 'aTraits', 'aBody', 'aLook']
 
 /** The detailed model is used where a critter's radius covers more than this share of its distance. */
-const DETAIL_SIZE = 1 / 110
+const DETAIL_SIZE = 1 / 200
 /** Most detailed critters at once, so that zooming into a crowd stays fast. */
 const MAX_DETAILED = 1500
 
@@ -28,11 +29,15 @@ export default class Critters {
     private far: Level
     private stale = true
     private sortedFrom = new THREE.Vector3()
+    private radius: number
+    /** DETAIL_SIZE, or more while there are too many close by. */
+    private detail = DETAIL_SIZE
 
     private snapshotAt = 0
     private interval = 33
 
-    constructor(scene: THREE.Scene, capacity: number, gravity: number) {
+    constructor(scene: THREE.Scene, capacity: number, gravity: number, radius: number) {
+        this.radius = radius
         this.records = new Float32Array(capacity * 2 * STRIDE)
         this.material = new THREE.ShaderMaterial({
             vertexShader, fragmentShader,
@@ -72,19 +77,27 @@ export default class Critters {
 
     /** Sorts everyone into near, far and out of sight. */
     private sort(camera: THREE.Vector3): void {
-        const { records, near, far } = this
+        this.detail = Math.max(DETAIL_SIZE, this.detail * 0.98)
+        // too many for the detailed model: keep it for the closest, instead of for whoever comes first
+        while (!this.fill(camera)) this.detail *= 1.1
+        this.sortedFrom.copy(camera)
+        this.stale = false
+    }
+
+    /** Returns false, with nothing uploaded, when too many are near. */
+    private fill(camera: THREE.Vector3): boolean {
+        const { records, near, far, radius } = this, limit = this.detail * this.detail, height = camera.length()
         const nearData = near.data.array as Float32Array, farData = far.data.array as Float32Array
         let nearCount = 0, farCount = 0
         for (let k = 0, o = 0; k < this.count; k++, o += STRIDE) {
             const x = records[o + 4], y = records[o + 5], z = records[o + 6]
             const dx = camera.x - x, dy = camera.y - y, dz = camera.z - z
             const distanceSq = dx * dx + dy * dy + dz * dz
-            // behind the horizon, with a margin for those who stand on mountains
-            const facing = x * dx + y * dy + z * dz
-            if (facing < 0 && facing * facing > 0.12 * distanceSq * (x * x + y * y + z * z)) continue
+            if (beyondHorizon(radius, height, Math.sqrt(x * x + y * y + z * z), Math.sqrt(distanceSq))) continue
 
             const size = records[o + 7]
-            const close = size * size > distanceSq * DETAIL_SIZE * DETAIL_SIZE && nearCount < near.capacity
+            const close = size * size > distanceSq * limit
+            if (close && nearCount === near.capacity) return false
             const out = close ? nearData : farData
             let to = (close ? nearCount++ : farCount++) * STRIDE
             for (let i = o; i < o + STRIDE; i++) out[to++] = records[i]
@@ -96,8 +109,7 @@ export default class Critters {
             level.data.addUpdateRange(0, count * STRIDE)
             level.data.needsUpdate = true
         }
-        this.sortedFrom.copy(camera)
-        this.stale = false
+        return true
     }
 
     update(sunDirection: THREE.Vector3, camera: THREE.Vector3): void {

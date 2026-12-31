@@ -66,7 +66,7 @@ export default class World {
     private receive(message: FromWorker): void {
         if (message.type === 'terrain') {
             this.planet = new Planet(this.scene, message.terrain)
-            this.critters = new Critters(this.scene, message.capacity, this.settings.gravity)
+            this.critters = new Critters(this.scene, message.capacity, this.settings.gravity, message.terrain.radius)
             this.effects = new DisasterEffects(this.scene, this.planet.map)
         } else if (message.type === 'vegetation') {
             this.planet?.setCover(message.vegetation, message.heat)
