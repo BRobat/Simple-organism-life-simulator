@@ -1,13 +1,13 @@
 import { Grid } from './grid.ts';
 
 /** Things that lie around and can be picked up. 0 is nothing. */
-export const Item = { STONE: 1, STICK: 2, BONE: 3, COAL: 4, ORE: 5, COPPER: 6 } as const;
-export const ITEMS = ['stone', 'stick', 'bone', 'coal', 'ore', 'copper'] as const;
+export const Item = { STONE: 1, STICK: 2, BONE: 3, COAL: 4, ORE: 5, COPPER: 6, CLAY: 7, FLAKE: 8, POT: 9 } as const;
+export const ITEMS = ['stone', 'stick', 'bone', 'coal', 'ore', 'copper', 'clay', 'flake', 'pot'] as const;
 /** What a critter can know, one bit each. The first three are ways to use a thing, see Use. */
-export const Skill = { FIRE: 8, MINING: 16, SMELTING: 32, MILLS: 64, STEAM: 128, JOINING: 256 } as const;
+export const Skill = { FIRE: 8, MINING: 16, SMELTING: 32, MILLS: 64, STEAM: 128, JOINING: 256, SHAPING: 512 } as const;
 /** What a thing can be used for, which are the first three skills. */
 export const Use = { CRACK: 1, REACH: 2, HIT: 4 } as const;
-export const SKILLS = 9;
+export const SKILLS = 10;
 export const ALL_SKILLS = (1 << SKILLS) - 1;
 
 /** Floats per item for the renderer: place, and kind plus a number of its own from 0 to 1. */
@@ -45,14 +45,14 @@ export class Items {
 
     /** Share of the room for one kind that is still free, 0 to 1. */
     room(kind: number): number {
-        return Math.max(0, 1 - this.counts[kind & 7] / Math.max(1, Math.floor(this.capacity / ITEMS.length)));
+        return Math.max(0, 1 - this.counts[kind & 15] / Math.max(1, Math.floor(this.capacity / ITEMS.length)));
     }
 
     add(kind: number, x: number, y: number, z: number, life: number): boolean {
         if (this.room(kind) <= 0) return false;
         const id = this.free[this.capacity - 1 - this.count];
         this.ids[this.count++] = id;
-        this.counts[kind & 7]++;
+        this.counts[kind & 15]++;
         this.kind[id] = kind;
         this.x[id] = x; this.y[id] = y; this.z[id] = z;
         this.left[id] = life;
@@ -62,7 +62,7 @@ export class Items {
     /** Removes the item at position k of `ids`. */
     removeAt(k: number): void {
         const id = this.ids[k];
-        this.counts[this.kind[id] & 7]--;
+        this.counts[this.kind[id] & 15]--;
         this.kind[id] = 0;
         this.ids[k] = this.ids[--this.count];
         this.free[this.capacity - 1 - this.count] = id;

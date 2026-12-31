@@ -178,9 +178,9 @@ byId('restartAction').addEventListener('click', () => {
 
 const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting', 'growing', 'dormant', 'on a raid', 'milking']
 const PLANTS = { herb: 'herb or bush', tree: 'tree', cactus: 'cactus', seaweed: 'seaweed', mushroom: 'mushroom', trap: 'meat-eating plant' }
-const TOOLS_HELD = ['nothing', 'a stone', 'a stick', 'a bone', 'coal', 'copper ore', 'a copper axe']
-const nameTool = (kind) => kind > 7 ? `${TOOLS_HELD[kind & 7]} joined with ${TOOLS_HELD[kind >> 3]}` : TOOLS_HELD[kind]
-const TRICKS = ['cutting and cracking', 'reaching high', 'hitting', 'making fire', 'mining', 'smelting', 'windmills', 'steam engines', 'joining things']
+const TOOLS_HELD = ['nothing', 'a stone', 'a stick', 'a bone', 'coal', 'copper ore', 'a copper axe', 'clay', 'a sharp flake', 'a pot']
+const nameTool = (kind) => kind > 15 ? `${TOOLS_HELD[kind & 15]} joined with ${TOOLS_HELD[kind >> 4]}` : TOOLS_HELD[kind]
+const TRICKS = ['cutting and cracking', 'reaching high', 'hitting', 'making fire', 'mining', 'what fire does', 'windmills', 'steam engines', 'joining things', 'splitting stone']
 const known = (knows) => TRICKS.filter((_, k) => knows >> k & 1).join(', ') || 'nothing yet'
 const MACHINES = [, 'windmill', 'steam engine']
 const HOUSE_NAMES = { tent: 'tents', fort: 'forts', longhouse: 'longhouses', granary: 'granaries', earthHouse: 'earth houses' }
@@ -256,6 +256,9 @@ const worldRows = () => {
         ...TRICKS.map((trick, k) => row(`know ${trick}`, stats.knowing[k])),
         row('found out alone', stats.discoveries),
         row('learned by watching', stats.lessons),
+        row('learned from old houses', stats.studied),
+        row('stones split', stats.flaked),
+        row('pots made', stats.potted),
         row('tools joined', stats.joined),
         row('joined tools in use', stats.joinedHeld),
         title('Culture'),

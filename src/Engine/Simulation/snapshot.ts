@@ -67,6 +67,10 @@ export interface Stats {
     /** Tools made of two things, ever and in use. */
     joined: number;
     joinedHeld: number;
+    flaked: number;
+    potted: number;
+    /** Skills worked out from what others left in a house. */
+    studied: number;
     fields: number;
     milked: number;
     /** Animals that hold something, and how many know each skill: the use of a stone, a stick and a bone, fire, mining, smelting, mills and steam. */
@@ -264,7 +268,7 @@ export class SnapshotWriter {
                 peoples, customs: customs.map((sum, m) => carriers[m] ? sum / carriers[m] : 0), carriers,
                 filth: filth / Math.max(1, s.animals), wars: s.feuds.wars(peoples), fallen: s.fallen, raids: s.raids, razed: s.razed,
                 huts: s.structures.count, houses, atHome, inStore, earth: s.earth,
-                ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted, joined: s.joined, joinedHeld, fields: s.fields, milked: s.milked,
+                ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted, joined: s.joined, joinedHeld, flaked: s.flaked, potted: s.potted, studied: s.studied, fields: s.fields, milked: s.milked,
                 holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: Array.from(s.items.counts.subarray(1)),
                 fires, fuel, burntDown: s.burntDown, mills: machines[1], engines: machines[2], smog: s.smog, mined: s.mined, smelted: s.smelted, copper,
                 sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.disasters.eruptions, impacts: s.disasters.impacts,

@@ -129,7 +129,7 @@ function loop(): void {
             const id = huts.ids[k];
             standing.set([huts.x[id], huts.y[id], huts.z[id], huts.wood[id], huts.stone[id], huts.store[id] / huts.room(id),
                 huts.uid[id] * 0.618034 % 1, huts.kind[id],
-                huts.fuel[id] / MAX_FUEL * 0.99 + (huts.burning(id, s.tick) ? 1 : 0), huts.machine[id] + (huts.runs(id, s.tick) ? 0.5 : 0)], k * STRUCTURE_STRIDE);
+                huts.fuel[id] / MAX_FUEL * 0.99 + (huts.burning(id, s.tick) ? 1 : 0), huts.machine[id] + (huts.runs(id, s.tick) ? 0.5 : 0), huts.pots[id]], k * STRUCTURE_STRIDE);
         }
         post({ type: 'structures', structures: standing, room: huts.capacity }, [standing.buffer]);
         const { soil, patchOf } = s;

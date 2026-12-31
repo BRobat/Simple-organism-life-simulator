@@ -6,8 +6,8 @@ import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
 import { M, MEME_COUNT, bend, samePeople } from '../src/Engine/Simulation/culture.ts';
 import { HOUSES, Machine, MAX_FUEL, MAX_WOOD, QUALITIES, houseFor } from '../src/Engine/Simulation/structures.ts';
-import { ALL_SKILLS, Item, Skill, Use } from '../src/Engine/Simulation/items.ts';
-import { EDGE, LENGTH, RAW, TOUGH, blow, join, remains } from '../src/Engine/Simulation/materials.ts';
+import { ALL_SKILLS, ITEMS, Item, Skill, Use } from '../src/Engine/Simulation/items.ts';
+import { EDGE, LENGTH, RAW, TOUGH, blow, fired, join, remains, struck } from '../src/Engine/Simulation/materials.ts';
 import { Feuds, PEOPLES, WAR } from '../src/Engine/Simulation/war.ts';
 import { Random } from '../src/Engine/Simulation/random.ts';
 import { PLANT_STRIDE } from '../src/Engine/Simulation/body.ts';
@@ -621,14 +621,14 @@ test('stones, sticks and bones lie on dry ground and never run over', () => {
     const counts = [...items.counts].map(() => 0);
     for (let k = 0; k < items.count; k++) {
         const id = items.ids[k], x = items.x[id], y = items.y[id], z = items.z[id];
-        counts[items.kind[id] & 7]++;
+        counts[items.kind[id] & 15]++;
         const h = s.terrain.heightAt(x, y, z);
         assert.ok(h > -1e-3, 'on land');
         assert.ok(Math.abs(Math.hypot(x, y, z) - s.terrain.radius - h) < 2e-2, 'on the ground');
     }
     assert.deepEqual(counts, [...items.counts], 'the counts are right');
     assert.equal(new Set(items.ids.subarray(0, items.count)).size, items.count);
-    assert.ok(counts[0] === 0 && counts.slice(1, 6).every((count) => count > 0 && count <= items.capacity / 6), `${counts}`);
+    assert.ok(counts[0] === 0 && counts.slice(1, 6).every((count) => count > 0 && count <= items.capacity / ITEMS.length), `${counts}`);
 });
 
 test('a tool helps only those who hold it and know what it is for', () => {
@@ -664,8 +664,40 @@ test('what a joined tool does follows from what it is made of', () => {
     assert.equal(TOUGH[join(COPPER, STICK)], 1);
     assert.equal(remains(join(COPPER, STICK)), COPPER);
     assert.equal(remains(axe), 0);
-    for (let a = 1; a <= RAW; a++) for (let b = 1; b <= RAW; b++) assert.ok(join(a, b) < 64 && Number.isFinite(blow(join(a, b), 1)) && TOUGH[join(a, b)] > 0);
+    for (let a = 1; a <= RAW; a++) for (let b = 1; b <= RAW; b++) assert.ok(join(a, b) < 256 && Number.isFinite(blow(join(a, b), 1)) && TOUGH[join(a, b)] > 0);
     assert.ok(blow(BONE, strong) > blow(STONE, strong), 'a bone is a better club');
+});
+
+test('blows and fire change things, each in its own way', () => {
+    const { STONE, STICK, FLAKE, ORE, COPPER, CLAY, POT } = Item;
+    assert.equal(struck(STONE), FLAKE);
+    assert.equal(struck(join(STONE, STICK)), join(FLAKE, STICK), 'the handle stays on');
+    assert.ok(EDGE[FLAKE] > EDGE[STONE] && TOUGH[FLAKE] < TOUGH[STONE], 'sharper, but it does not last');
+    assert.deepEqual([fired(ORE), fired(CLAY), fired(STONE), struck(CLAY)], [COPPER, POT, 0, 0]);
+
+    const { s, i, hut } = household(50, ALL_SKILLS, CLAY), { structures: h } = s;
+    s.memes[i * MEME_COUNT + M.storing] = 1;
+    const before = h.room(hut);
+    for (let t = 0; t < 900 && h.pots[hut] === 0; t++) { s.energy[i] = 0.9 * s.traits.maxEnergy[i]; s.step(); }
+    assert.equal(s.potted, 1);
+    assert.equal(h.pots[hut], 1);
+    assert.ok(h.room(hut) > before);
+});
+
+test('teachers tell what they know, and a house teaches when they are gone', () => {
+    const { s, i, hut } = household(0, 0);
+    s.structures.traces[hut] = Skill.MINING;
+    for (let t = 0; t < 3000 && s.knows[i] === 0; t++) { s.energy[i] = 0.9 * s.traits.maxEnergy[i]; s.growth[i] = 1; s.step(); }
+    assert.ok((s.knows[i] & Skill.MINING) !== 0 && s.studied === 1);
+    // what somebody does at home leaves traces, and a new house has none
+    const inside = s as unknown as { demonstrate(i: number, skill: number): void, oneOf(skills: number): number };
+    inside.demonstrate(i, Skill.FIRE);
+    assert.equal(s.structures.traces[hut], Skill.MINING | Skill.FIRE);
+    s.structures.removeAt(0);
+    assert.equal(s.structures.traces[s.structures.found(s.x[i], s.y[i], s.z[i], 0.1, 0.4, 0, 0)], 0);
+    assert.equal(inside.oneOf(0), 0);
+    const picked = new Set(Array.from({ length: 60 }, () => inside.oneOf(Skill.FIRE | Skill.STEAM)));
+    assert.deepEqual([...picked].sort((a, b) => a - b), [Skill.FIRE, Skill.STEAM]);
 });
 
 test('who knows how joins what it holds with what it finds', () => {

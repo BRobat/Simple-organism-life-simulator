@@ -73,9 +73,11 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - `upright` is walking on the hind legs. It frees the hands, sees further and reaches higher, but is slower, climbs worse and shows the belly. Hands are only good with it, so the two tend to evolve together.
 - Stones lie in the mountains and at volcanoes, sticks fall from trees, bones are left by carcasses. They run out where they are used a lot, wear out and rot.
 - Nothing says what a thing is for. Every material has a hardness, a weight, a length and a toughness (`materials.ts`), and these decide how well it cuts, reaches and hits. So a stone cracks armor, a stick reaches into trees and a bone makes a good club, and each does the other jobs a little too.
-- Two things can be joined, if somebody finds out how. An edge on a handle cuts better, a weight on a long arm hits harder, two sticks reach further. Too heavy a tool is hard to swing for the small. The weakest part breaks first, and the rest stays in the hand. There is no list of recipes: 21 pairs are possible, most of them useless.
+- Two things can be joined, if somebody finds out how. An edge on a handle cuts better, a weight on a long arm hits harder, two sticks reach further. Too heavy a tool is hard to swing for the small. The weakest part breaks first, and the rest stays in the hand. There is no list of recipes, and most pairs are useless.
 - A cutting edge also takes wood off trees, digs, and moves earth.
-- What a critter knows is not inherited. It is found out by trying (`use`) or seen from a neighbour who is doing it (`think`).
+- Things can change (`struck`, `fired`). A blow splits a stone into a flake, which is sharper and lighter and does not last. Fire turns ore into copper, and clay from the shore into pots. Pots stand at the house, where up to four hold more food and keep it for longer.
+- What a critter knows is not inherited. It is found out by trying (`use`), seen from a neighbour who is doing it, or told by one with a culture, who picks something it knows itself (`think`). The young learn twice as fast.
+- A house keeps traces of what was done in it (`Structures.traces`). Whoever lives there later can work it out from them, so a skill can outlive those who had it, for as long as the house stands.
 
 ### Culture
 

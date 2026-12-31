@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { ITEM_STRIDE } from '../Simulation/items.ts'
 import { haftOf, headOf } from '../Simulation/materials.ts'
-import { axe, bone, stick, stone } from './critter-geometry.ts'
+import { axe, bone, pot, stick, stone } from './critter-geometry.ts'
 
 /** Everything that lies on the ground, one instanced draw call each. */
 export default class GroundItems {
@@ -15,10 +15,13 @@ export default class GroundItems {
             { geometry: stone(), color: '#1d1d21', size: 0.13 },
             { geometry: stone(), color: '#4fa58c', size: 0.13 },
             { geometry: lying(axe()), color: '#d07a45', size: 0.2 },
+            { geometry: stone(), color: '#a98763', size: 0.12 },
+            { geometry: stone().scale(1, 0.4, 0.7), color: '#5d646e', size: 0.09 },
+            { geometry: pot(), color: '#b5623a', size: 0.14 },
         ]
         this.meshes = kinds.map(({ geometry, color, size }) => {
             geometry.scale(size, size, size)
-            const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshLambertMaterial({ color, flatShading: true }), room * 2)
+            const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }), room * 2)
             mesh.count = 0
             mesh.frustumCulled = false
             mesh.castShadow = mesh.receiveShadow = true

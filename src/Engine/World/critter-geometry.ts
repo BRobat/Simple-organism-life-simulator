@@ -114,6 +114,12 @@ export function stone(): THREE.BufferGeometry {
     return geometry
 }
 
+/** A round pot with a neck. */
+export function pot(): THREE.BufferGeometry {
+    const profile = [[0, 0], [0.16, 0], [0.27, 0.16], [0.25, 0.32], [0.13, 0.42], [0.18, 0.5]]
+    return new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 9)
+}
+
 export function stick(sides = 5): THREE.BufferGeometry {
     const trunk = new THREE.CylinderGeometry(0.03, 0.05, 1, sides, 1).translate(0, 0.5, 0)
     const twig = new THREE.CylinderGeometry(0.015, 0.025, 0.28, 3, 1).translate(0, 0.14, 0).rotateZ(-0.8).translate(0.02, 0.6, 0)

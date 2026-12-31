@@ -6,8 +6,8 @@ import { Feuds, WAR } from './war.ts';
 import type { MemeName } from './culture.ts';
 import { Grid } from './grid.ts';
 import { ALL_SKILLS, Item, Items, SKILLS, Skill, Use } from './items.ts';
-import { BURNS, EDGE, KINDS, LENGTH, RAW, TOUGH, blow, haftOf, headOf, isJoined, join, remains } from './materials.ts';
-import { MAX_FUEL, MAX_STONE, MAX_WOOD, Machine, Structures, houseFor } from './structures.ts';
+import { ALL_KINDS, BURNS, EDGE, KINDS, LENGTH, RAW, TOUGH, blow, fired, haftOf, headOf, isJoined, join, remains, struck } from './materials.ts';
+import { MAX_FUEL, MAX_POTS, MAX_STONE, MAX_WOOD, Machine, Structures, houseFor } from './structures.ts';
 import { Noise } from './noise.ts';
 import { Random } from './random.ts';
 import { Terrain } from './terrain.ts';
@@ -112,17 +112,23 @@ const COOLING = 0.9965;
 const RECOVERED_TICKS = 1500;  // protected after getting well
 
 // Things and what they are used for. Everybody has to find out alone, or see somebody else do it.
-const ITEM_DENSITY = 2.4;      // most of them per unit of area
+const ITEM_DENSITY = 3.6;      // most of them per unit of area
+const CLAY_APPEARS = 0.5;      // the same on shores
+const SHAPING_FOUND = 0.5;     // chance that somebody clever sees how sharp the pieces of a broken stone are
+const POTS_KEEP = 0.5;         // how much slower food rots for each pot
 const STONES_APPEAR = 0.5;     // per tick, when there are none
 const STICK_FALLS = 0.007;     // chance per stride of a grown tree
 const BONE_REMAINS = 0.35;     // chance per carcass
 const STICK_LIFE = 7000;
 const BONE_LIFE = 5000;
 const STONE_LIFE = 40000;
-const ITEM_SIGHT = 0.6;
+const ITEM_SIGHT = 0.8;        // share of its sight within which it notices what lies around
+const DIG_HUNGER = 0.7;        // whoever is hungrier than this has other worries than digging
 const DISCOVERY = 0.05;        // chance per use, for somebody very clever who does not know yet
 const IMITATION = 0.3;         // chance per look at somebody who shows how
 const TELLING = 0.1;           // chance per look around that a neighbour explains something, among those with culture
+const YOUTH = 2;               // times faster the young learn
+const STUDY = 0.02;            // chance per look around at home to understand something that others have done there
 const SHOWING = 25;            // ticks a use can be seen
 const WEAR = 0.012;            // chance per blow that a tool breaks. Bites come every tick, and count for less
 const EASY = 10;                // hitting with a thing is so obvious that it is found out this much faster
@@ -216,7 +222,7 @@ const LOOT = 0.6;              // most that one can carry, as a share of its own
 const TORCH = 0.7;             // chance that a raider who can make fire burns the house of an enemy
 
 /** Ticks that a kind lies around, by Item. */
-const LIFE = [0, STONE_LIFE, STICK_LIFE, BONE_LIFE, LUMP_LIFE, LUMP_LIFE, COPPER_LIFE];
+const LIFE = [0, STONE_LIFE, STICK_LIFE, BONE_LIFE, LUMP_LIFE, LUMP_LIFE, COPPER_LIFE, LUMP_LIFE, STONE_LIFE, STONE_LIFE];
 const lifeOf = (kind: number) => isJoined(kind) ? Math.min(LIFE[headOf(kind)], LIFE[haftOf(kind)]) : LIFE[kind];
 
 /** Critters whose colors differ less than this are one species. */
@@ -372,6 +378,11 @@ export class Simulation {
     planted = 0;
     /** Tools put together out of two things. */
     joined = 0;
+    /** Skills learned from what others left behind in a house. */
+    studied = 0;
+    /** Stones split into sharp flakes, and pots made. */
+    flaked = 0;
+    potted = 0;
     /** Of those, how many near a home. */
     fields = 0;
     /** Energy milked from living animals. */
@@ -764,7 +775,7 @@ export class Simulation {
             s.wood[id] -= 64 / WOOD_LASTS * neglect / s.qualities(id).lasts * (0.5 + 0.5 * s.finished(id));
             s.stone[id] = Math.max(0, s.stone[id] - 64 / STONE_LASTS);
             const burning = s.burning(id, this.tick);
-            const rotten = s.store[id] * STORE_ROT * 64 * s.qualities(id).rot * (burning ? SMOKE : 1);
+            const rotten = s.store[id] * STORE_ROT * 64 * s.qualities(id).rot * (burning ? SMOKE : 1) / (1 + POTS_KEEP * s.pots[id]);
             terrain.heightAt(s.x[id], s.y[id], s.z[id]);
             s.store[id] -= rotten;
             this.litterAt(terrain.cell, rotten);
@@ -949,6 +960,7 @@ export class Simulation {
     private scatter(): void {
         const { items } = this;
         if (this.random.next() < STONES_APPEAR * items.room(Item.STONE)) this.addStone();
+        if (this.random.next() < CLAY_APPEARS * items.room(Item.CLAY)) this.addClay();
         this.outcrop();
         // each is looked at once in 64 ticks
         for (let k = items.count - 1 - this.tick % 64; k >= 0; k -= 64) {
@@ -975,6 +987,14 @@ export class Simulation {
     }
 
     /** Tries one random spot for a stone. They lie in the mountains and where a volcano was, and seldom elsewhere. */
+    /** Clay settles where land and water meet. */
+    private addClay(): void {
+        const { random, terrain } = this;
+        const y = random.signed(), angle = random.next() * Math.PI * 2, ring = Math.sqrt(1 - y * y);
+        const x = ring * Math.cos(angle), z = ring * Math.sin(angle), h = terrain.heightAt(x, y, z), r = terrain.radius + h;
+        if (h > 0 && h < 0.12) this.items.add(Item.CLAY, x * r, y * r, z * r, LUMP_LIFE);
+    }
+
     private addStone(): void {
         const { random, terrain } = this;
         const y = random.signed(), angle = random.next() * Math.PI * 2, ring = Math.sqrt(1 - y * y);
@@ -1000,11 +1020,15 @@ export class Simulation {
         const use = (skill: number) => this.knows[i] & skill ? 1 : 0.6 * curious, strength = this.might(i);
         const cracks = (0.5 * plants + 0.7 * meat) * use(Use.CRACK) / 0.7, reaches = plants * use(Use.REACH) / 0.7, hits = (meat + 0.3 * brave) * use(Use.HIT);
         const value = (kind: number) => cracks * EDGE[kind] + reaches * LENGTH[kind] + hits * blow(kind, strength), held = this.holding[i];
-        for (let kind = 1; kind < KINDS; kind++) worth[kind] = kind <= 3 || isJoined(kind) ? value(kind) : 0;
+        for (const kind of ALL_KINDS) worth[kind] = kind <= 3 || kind === Item.FLAKE || isJoined(kind) ? value(kind) : 0;
         const { structures: s } = this, home = this.keepHome(i), builds = this.habit(i, 'building'), fire = this.knows[i] & Skill.FIRE ? this.habit(i, 'fire') : 0;
         worth[Item.COAL] = home >= 0 && s.fuel[home] < MAX_FUEL - COAL_FUEL ? 1.5 * fire : 0;
         // at first only because it glitters
         worth[Item.ORE] = home >= 0 && s.fuel[home] >= SMELT_FUEL ? Math.max(0.6 * curious, this.habit(i, 'mining')) : 0;
+        // clay is only good for what fire makes of it
+        const pots = home >= 0 && s.pots[home] < MAX_POTS ? this.habit(i, 'storing') : 0;
+        worth[Item.POT] = pots * 1.5;
+        worth[Item.CLAY] = home >= 0 && s.fuel[home] >= SMELT_FUEL ? Math.max(0.3 * curious, pots) : 0;
         if (home >= 0 && this.mines(i)) worth[Item.STONE] += this.habit(i, 'mining');
         worth[Item.COPPER] = 0.5 * curious + 1.5 * (worth[Item.STONE] + worth[Item.BONE]);
         if (home >= 0 && s.fuel[home] < MAX_FUEL / 2) worth[Item.STICK] += fire;
@@ -1015,7 +1039,7 @@ export class Simulation {
         if (held > 0) {
             // with full hands only what is better than this counts, or what would make a better tool of it
             const now = worth[held], able = isJoined(held) ? 0 : this.knows[i] & Skill.JOINING ? 1 : 0.5 * curious;
-            for (let kind = 1; kind < KINDS; kind++) {
+            for (const kind of ALL_KINDS) {
                 const gain = able > 0 && kind <= RAW ? (value(join(held, kind)) - now) * able : 0;
                 worth[kind] = Math.max(0, gain, worth[kind] - now * SWAP);
                 this.joins[kind] = gain > 0 && gain >= worth[kind] ? 1 : 0;
@@ -1069,14 +1093,14 @@ export class Simulation {
         }
         const d = Math.sqrt((s.x[home] - px) ** 2 + (s.y[home] - py) ** 2 + (s.z[home] - pz) ** 2);
         if (d > HOME_RANGE * 1.5) return this.home[i] = -1;
-        if (kind === Item.STONE && (this.knows[i] & (Skill.FIRE | Skill.MINING)) === Skill.FIRE && this.coal[this.patchOf[this.cell[i]]] + this.ore[this.patchOf[this.cell[i]]] > 0
+        if (EDGE[kind] >= DIGS && (this.knows[i] & (Skill.FIRE | Skill.MINING)) === Skill.FIRE && this.coal[this.patchOf[this.cell[i]]] + this.ore[this.patchOf[this.cell[i]]] > 0
             && random.next() < MINING_FOUND * t.wits[i] * (1 + 4 * this.habit(i, 'mining'))) this.discover(i, Skill.MINING);
-        if (kind === Item.STONE && (this.knows[i] & Skill.FIRE) === 0 && random.next() < FIRE_FOUND * t.wits[i] * (1 + 4 * this.habit(i, 'fire'))) this.discover(i, Skill.FIRE);
+        if (EDGE[kind] >= DIGS && (this.knows[i] & Skill.FIRE) === 0 && random.next() < FIRE_FOUND * t.wits[i] * (1 + 4 * this.habit(i, 'fire'))) this.discover(i, Skill.FIRE);
         // a miner needs the stone for itself
         const missing = kind === Item.STICK ? s.wood[home] < MAX_WOOD - 1 : kind === Item.STONE && s.stone[home] < MAX_STONE - 1 && !this.mines(i);
         const fire = this.knows[i] & Skill.FIRE ? this.habit(i, 'fire') : 0, heat = kind === Item.STICK ? STICK_FUEL : kind === Item.COAL ? COAL_FUEL : 0;
-        const smelts = kind === Item.ORE && s.fuel[home] >= SMELT_FUEL;
-        const delivers = (builds > 0 && missing) || (fire > 0 && heat > 0 && s.fuel[home] <= MAX_FUEL - heat) || smelts;
+        const smelts = fired(kind) > 0 && s.fuel[home] >= SMELT_FUEL, potted = kind === Item.POT && s.pots[home] < MAX_POTS && this.habit(i, 'storing') > 0;
+        const delivers = (builds > 0 && missing) || (fire > 0 && heat > 0 && s.fuel[home] <= MAX_FUEL - heat) || smelts || potted;
         const inside = s.qualities(home).inside;
         if (d < inside) {
             s.usedAt[home] = this.tick;
@@ -1088,12 +1112,22 @@ export class Simulation {
                 this.loot[i] = 0;
             }
             this.shelter[i] = s.comfort(home);
+            if (t.grasp[i] > 0 && random.next() < STUDY * t.wits[i] * (this.growth[i] < 1 ? YOUTH : 1)) {
+                const skill = this.oneOf(s.traces[home] & ~this.knows[i]);
+                if (skill > 0) { this.learn(i, skill); this.studied++; }
+            }
             this.guard[i] = s.guard(home);
             this.tendFire(i, home, dark || smelts || (hunger > 0.55 && s.store[home] > 0));
             this.tinker(i, home);
+            // a miner without a tool pulls a stone out of the wall
+            if (kind === 0 && s.stone[home] > 0 && t.grasp[i] > 0 && this.mines(i) && random.next() < 0.1) {
+                s.stone[home]--;
+                this.holding[i] = Item.STONE;
+            }
             if (smelts) this.smelt(i, home);
             else if (delivers) {
-                if (builds > 0 && missing) (kind === Item.STICK ? s.wood : s.stone)[home]++;
+                if (potted) s.pots[home]++;
+                else if (builds > 0 && missing) (kind === Item.STICK ? s.wood : s.stone)[home]++;
                 else s.fuel[home] += heat;
                 this.holding[i] = 0;
             }
@@ -1169,16 +1203,17 @@ export class Simulation {
         this.guard[i] = Math.min(1, this.guard[i] + FIRE_GUARD);
     }
 
-    /** Ore at a hot fire turns into copper, for those who know how. */
+    /** A hot fire turns ore into copper and clay into pots, for those who know how. */
     private smelt(i: number, home: number): void {
         const { structures: s, random } = this, skill = this.knows[i] & Skill.SMELTING;
         if (!s.burning(home, this.tick)) return;
         if (random.next() >= (skill ? 0.1 : SMELTING_FOUND * this.traits.wits[i])) return;
         if (!skill) this.discover(i, Skill.SMELTING);
         s.fuel[home] -= SMELT_FUEL;
-        this.holding[i] = Item.COPPER;
+        this.holding[i] = fired(this.holding[i]);
         this.demonstrate(i, Skill.SMELTING);
-        this.smelted++;
+        if (this.holding[i] === Item.COPPER) this.smelted++;
+        else this.potted++;
     }
 
     private mines(i: number): boolean {
@@ -1266,10 +1301,20 @@ export class Simulation {
         this.discoveries++;
     }
 
+    /** One of these skills at random, or 0 when there are none. */
+    private oneOf(skills: number): number {
+        let picked = 0, count = 0;
+        for (let k = 0; k < SKILLS; k++) if (skills >> k & 1 && this.random.next() * ++count < 1) picked = 1 << k;
+        return picked;
+    }
+
     /** Lets others see how it is done. */
     private demonstrate(i: number, skill: number): void {
         this.shows[i] = skill;
         this.usedAt[i] = this.tick;
+        // ashes, slag and worn tools stay in the house, for as long as it stands
+        const home = this.homeOf(i);
+        if (home >= 0) this.structures.traces[home] |= skill;
     }
 
     /** How heavy a thing it can swing with ease. */
@@ -1297,8 +1342,14 @@ export class Simulation {
             this.discover(i, use);
         }
         this.demonstrate(i, use);
-        if (random.next() < WEAR * share / TOUGH[this.holding[i]]) this.holding[i] = remains(this.holding[i]);
+        if (random.next() < WEAR * share / TOUGH[this.holding[i]]) this.breaks(i);
         return true;
+    }
+
+    /** What it holds falls apart. Whoever has an eye for it sees that some of the pieces are better than the whole. */
+    private breaks(i: number): void {
+        if (struck(this.holding[i]) > 0 && (this.knows[i] & Skill.SHAPING) === 0 && this.random.next() < SHAPING_FOUND * this.traits.wits[i]) this.discover(i, Skill.SHAPING);
+        this.holding[i] = remains(this.holding[i]);
     }
 
     /** How much of a tool's effect it gets out of it. */
@@ -1370,7 +1421,7 @@ export class Simulation {
         let mate = -1, mateSq = 0.4 * 0.4;
         let budget = MAX_NEIGHBOURS;
         // only who has hands has any use for it
-        const pupil = t.grasp[i] > 0 && this.knows[i] !== ALL_SKILLS ? IMITATION * t.wits[i] : 0;
+        const pupil = t.grasp[i] > 0 && this.knows[i] !== ALL_SKILLS ? IMITATION * t.wits[i] * (growth[i] < 1 ? YOUTH : 1) : 0;
 
         const x0 = grid.coordinate(px - vision), x1 = grid.coordinate(px + vision);
         const y0 = grid.coordinate(py - vision), y1 = grid.coordinate(py + vision);
@@ -1518,9 +1569,9 @@ export class Simulation {
         if (mind > 0) {
             if (inventMeme(random, memes, i, teacher, mind)) this.ideas++;
             if (teacher >= 0 && copyMeme(random, memes, teacher, i, mind, energy[teacher] / t.maxEnergy[teacher] > 1 - hunger)) this.copied++;
-            if (teacher >= 0 && pupil > 0 && random.next() < TELLING * mind) {
-                const skill = 1 << Math.floor(random.next() * SKILLS);
-                if (this.knows[teacher] & ~this.knows[i] & skill) { this.learn(i, skill); this.lessons++; }
+            if (teacher >= 0 && pupil > 0 && random.next() < TELLING * mind * (growth[i] < 1 ? YOUTH : 1)) {
+                const skill = this.oneOf(this.knows[teacher] & ~this.knows[i]);
+                if (skill > 0) { this.learn(i, skill); this.lessons++; }
             }
             if (friend >= 0) {
                 const gift = Math.min(0.12 * generous * energy[i], t.maxEnergy[friend] - energy[friend]);
@@ -1652,7 +1703,7 @@ export class Simulation {
                 activity = Activity.REST;
                 throttle = 0;
             }
-            else if (robs < 0 && home < 0 && (calm || activity === Activity.GRAZE) && hunger < 0.5 && this.keepHome(i) >= 0) {
+            else if (robs < 0 && home < 0 && (calm || activity === Activity.GRAZE) && hunger < DIG_HUNGER && this.keepHome(i) >= 0) {
                 const goal = this.digOre(i, this.keepHome(i));
                 if (goal >= 0) {
                     const o = this.patchCell[goal] * 3, d = terrain.cellDirections;
@@ -1670,6 +1721,16 @@ export class Simulation {
             }
         }
 
+        if ((this.knows[i] & Skill.SHAPING) !== 0 && struck(this.holding[i]) > 0 && hunger < DIG_HUNGER && random.next() < 0.02) {
+            // it is lighter and does not last as long, so it depends on what it is for
+            const better = struck(this.holding[i]), head = headOf(this.holding[i]);
+            if (EDGE[better] * (0.5 * t.plantGain[i] + 0.7 * myMeat) > 0.3 && head === Item.STONE && !(this.habit(i, 'building') > 0 && !isJoined(this.holding[i]))) {
+                this.holding[i] = better;
+                this.flaked++;
+                this.demonstrate(i, Skill.SHAPING);
+            }
+        }
+
         // empty hands look for something to pick up, unless there is something more urgent
         if (t.grasp[i] > 0 && (activity === Activity.WANDER || activity === Activity.REST || activity === Activity.GRAZE || activity === Activity.FEED)) {
             const { items } = this;
@@ -1684,7 +1745,7 @@ export class Simulation {
             const held = this.holding[i];
             {
                 let item = this.wanted[i];
-                if (item < 0 && random.next() < (held === 0 ? 0.25 : 0.1)) item = items.best(px, py, pz, ITEM_SIGHT, this.judge(i));
+                if (item < 0 && random.next() < (held === 0 ? 0.25 : 0.1)) item = items.best(px, py, pz, ITEM_SIGHT * vision, this.judge(i));
                 if (item >= 0 && items.kind[item] === 0) item = -1;
                 this.wanted[i] = item;
                 if (item >= 0) {
@@ -1700,7 +1761,7 @@ export class Simulation {
                             this.holding[i] = joins ? join(held, kind) : kind;
                         }
                         this.wanted[i] = -1;
-                    } else if (d > ITEM_SIGHT * 1.3 || random.next() < 0.01) {
+                    } else if (d > vision || random.next() < 0.01) {
                         this.wanted[i] = -1;
                     } else if (activity !== Activity.FEED && (activity !== Activity.GRAZE || hunger < 0.4)) {
                         wx += dx / d * 2.5; wy += dy / d * 2.5; wz += dz / d * 2.5;
@@ -1737,7 +1798,8 @@ export class Simulation {
         if (kind === Item.COPPER) return true;
         if (kind === Item.COAL) return home >= 0 && fuel[home] <= MAX_FUEL - COAL_FUEL;
         if (kind === Item.STONE && this.mines(i)) return true;
-        if (kind === Item.ORE) return home >= 0 && fuel[home] >= SMELT_FUEL;
+        if (kind === Item.POT) return home >= 0 && this.structures.pots[home] < MAX_POTS && this.habit(i, 'storing') > 0;
+        if (fired(kind) > 0) return home >= 0 && fuel[home] >= SMELT_FUEL;
         if ([Use.CRACK, Use.REACH, Use.HIT].some((use) => (this.knows[i] & use) !== 0 && this.suits(i, use) >= NO_USE)) return true;
         return (home >= 0 && this.habit(i, 'building') > 0);
     }

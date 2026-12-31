@@ -1,8 +1,8 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { HOUSES, Machine, MAX_STONE, MAX_WOOD, STRUCTURE_STRIDE } from '../Simulation/structures.ts'
+import { HOUSES, Machine, MAX_POTS, MAX_STONE, MAX_WOOD, STRUCTURE_STRIDE } from '../Simulation/structures.ts'
 import type { House } from '../Simulation/structures.ts'
-import { stick, stone } from './critter-geometry.ts'
+import { pot, stick, stone } from './critter-geometry.ts'
 
 const POLES = MAX_WOOD
 /** Clouds of smoke above each engine. */
@@ -34,6 +34,7 @@ export default class Huts {
     private covers: THREE.InstancedMesh[]
     private stones: THREE.InstancedMesh
     private food: THREE.InstancedMesh
+    private pots: THREE.InstancedMesh
     private logs: THREE.InstancedMesh
     private flames: THREE.InstancedMesh
     private glow: THREE.InstancedMesh
@@ -59,6 +60,7 @@ export default class Huts {
         this.covers = HOUSES.map((house) => mesh(cover(house), '#ffffff', room, true))
         this.stones = mesh(stone().scale(0.13, 0.13, 0.13), '#8d8b88', room * MAX_STONE)
         this.food = mesh(new THREE.IcosahedronGeometry(0.045, 1), '#b8443a', room)
+        this.pots = mesh(pot().scale(0.12, 0.12, 0.12), '#b5623a', room * MAX_POTS)
         this.logs = mesh(hearth(), '#ffffff', room, true)
         this.flames = mesh(flame(), '#ffffff', room)
         this.glow = mesh(new THREE.CircleGeometry(0.55, 16).rotateX(-Math.PI / 2).translate(0, 0.03, 0), '#ffffff', room)
@@ -142,7 +144,7 @@ export default class Huts {
         const up = new THREE.Vector3(), y = new THREE.Vector3(0, 1, 0), base = new THREE.Matrix4(), part = new THREE.Matrix4()
         const place = new THREE.Vector3(), turn = new THREE.Quaternion(), spin = new THREE.Quaternion(), size = new THREE.Vector3(1, 1, 1)
         const offset = new THREE.Vector3(), euler = new THREE.Euler()
-        let poles = 0, stones = 0, food = 0, hearths = 0, fires = 0, mills = 0, engines = 0, puffs = 0
+        let poles = 0, stones = 0, pots = 0, food = 0, hearths = 0, fires = 0, mills = 0, engines = 0, puffs = 0
         const covers = HOUSES.map(() => 0)
         const put = (mesh: THREE.InstancedMesh, k: number, at: THREE.Vector3, rotation: THREE.Euler, scale: number) =>
             mesh.setMatrixAt(k, part.compose(at, turn.setFromEuler(rotation), size.setScalar(scale)).premultiply(base))
@@ -192,9 +194,10 @@ export default class Huts {
                     if (runs) for (let k = 0; k < PUFFS; k++) put(this.smoke, puffs++, offset.set(0.12, 0.5, side), still, 1)
                 }
             }
+            for (let k = 0; k < structures[o + 10]; k++) put(this.pots, pots++, offset.set(0.2 + 0.07 * (k % 2), 0, ring - 0.04 - 0.07 * (k >> 1)), euler.set(0, k, 0), 0.85 + 0.1 * (k % 3))
             if (full > 0.03) put(this.food, food++, offset.set(0.13, 0.03, ring), euler.set(0, 0, 0), 0.5 + full)
         }
-        for (const [mesh, count] of [[this.poles, poles], ...this.covers.map((mesh, k) => [mesh, covers[k]] as const), [this.stones, stones], [this.food, food], [this.logs, hearths], [this.flames, fires], [this.glow, fires],
+        for (const [mesh, count] of [[this.poles, poles], ...this.covers.map((mesh, k) => [mesh, covers[k]] as const), [this.stones, stones], [this.food, food], [this.pots, pots], [this.logs, hearths], [this.flames, fires], [this.glow, fires],
             [this.towers, mills], [this.sails, mills], [this.engines, engines], [this.wheels, engines], [this.smoke, puffs]] as const) {
             mesh.count = count
             mesh.instanceMatrix.clearUpdateRanges()
@@ -204,7 +207,7 @@ export default class Huts {
     }
 
     dispose(): void {
-        for (const mesh of [this.poles, ...this.covers, this.stones, this.food, this.logs, this.flames, this.glow, this.towers, this.sails, this.engines, this.wheels, this.smoke]) {
+        for (const mesh of [this.poles, ...this.covers, this.stones, this.food, this.pots, this.logs, this.flames, this.glow, this.towers, this.sails, this.engines, this.wheels, this.smoke]) {
             mesh.removeFromParent()
             mesh.geometry.dispose()
             ;(mesh.material as THREE.Material).dispose()

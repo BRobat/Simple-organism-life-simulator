@@ -27,7 +27,7 @@ The aim is a full civilization that grows by itself: nobody scripts it, it can f
 
 ## Next
 
-8. **Crafts.** Shaping things: flaking a stone makes it sharper and lighter, fire hardens clay and wood. More materials with the same few properties: clay, hide, fibre, tin. Houses that are workshops: kiln, smithy, weaver. Critters that are good at one thing do that and live off the stores of the others. Pots keep food, baskets carry more than one thing, tin and copper make bronze.
+8. **Crafts.** Flakes, clay and pots are there, and houses that remember how things are done. Still missing: hide, fibre and tin, with the same few properties. Houses that are workshops: kiln, smithy, weaver. Critters that are good at one thing do that and live off the stores of the others. Baskets carry more than one thing, tin and copper make bronze.
 9. **Trade and roads.** Goods go from where there are many to where there are few. Feet wear paths, paths become roads, and those are faster. Boats cross the sea.
 10. **Towns.** Buildings that belong to everybody: storehouse, well, wall, meeting place. Leaders who are followed because it went well for those who did. Rules on sharing and on punishing those who cheat.
 11. **More war and peace.** Grudges, wars and raids are there. Still missing: borders, alliances between peoples with similar signs, tribute, refugees who bring their skills along.
