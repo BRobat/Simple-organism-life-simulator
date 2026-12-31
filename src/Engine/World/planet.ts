@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { Heightmap, faceDirection } from '../Simulation/terrain.ts'
 import type { TerrainData } from '../Simulation/terrain.ts'
+import { groundNormal } from './ground-normal.ts'
 import type { DisasterState } from '../Simulation/disasters.ts'
 
 import atmosphereVertexShader from '../shaders/atmosphere/vertex.glsl'
@@ -31,15 +32,19 @@ export default class Planet {
         this.map = new Heightmap(terrain)
         this.resolution = terrain.resolution
         this.geometry = this.createGeometry(terrain)
-        this.group.add(new THREE.Mesh(this.geometry, this.createGroundMaterial()))
+        const ground = new THREE.Mesh(this.geometry, this.createGroundMaterial())
+        ground.castShadow = ground.receiveShadow = true
+        this.group.add(ground)
 
         const tint = new THREE.Color(Math.random() / 12, Math.random() / 4 + 0.1, Math.random() / 4 + 0.25)
-        this.group.add(new THREE.Mesh(
+        const sea = new THREE.Mesh(
             new THREE.IcosahedronGeometry(terrain.radius, 40),
             new THREE.MeshStandardMaterial({
                 color: tint.clone().multiplyScalar(1.6), transparent: true, opacity: 0.62, roughness: 0.3, metalness: 0.1,
             }),
-        ))
+        )
+        sea.receiveShadow = true
+        this.group.add(sea)
 
         this.atmosphereMaterial = new THREE.ShaderMaterial({
             vertexShader: atmosphereVertexShader,
@@ -63,6 +68,7 @@ export default class Planet {
         const index = new Uint32Array(6 * n * n * 6)
         const geometry = new THREE.BufferGeometry()
         geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
+        geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
         geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
         geometry.setAttribute('aVegetation', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
         geometry.setAttribute('aHeat', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
@@ -81,6 +87,8 @@ export default class Planet {
                 }
             }
         }
+
+        for (v = 0; v < count; v++) this.shadeVertex(geometry, v)
 
         geometry.setIndex(new THREE.BufferAttribute(index, 1))
         return geometry
@@ -108,19 +116,44 @@ export default class Planet {
         ;(geometry.getAttribute('color') as THREE.BufferAttribute).setXYZ(v, color.r, color.g, color.b)
     }
 
+    /** Which way the ground faces around one vertex, so that light changes smoothly from one triangle to the next. */
+    private shadeVertex(geometry: THREE.BufferGeometry, v: number): void {
+        const normal = groundNormal(this.map, v)
+        ;(geometry.getAttribute('normal') as THREE.BufferAttribute).setXYZ(v, normal[0], normal[1], normal[2])
+    }
+
     /** Applies a changed heightmap. Only touches what has moved. */
     setHeights(heights: Float32Array): void {
         const n = this.resolution, old = this.map.heights
         this.map.heights = heights
-        let first = heights.length, last = -1
+        let first = heights.length, last = -1, atEdge = false
+        const side = n + 1, moved: number[] = []
         for (let v = 0; v < heights.length; v++) {
             if (heights[v] === old[v]) continue
             if (v < first) first = v
             last = v
-            const side = n + 1, inFace = v % (side * side)
-            this.shapeVertex(this.geometry, Math.floor(v / (side * side)), inFace % side, Math.floor(inFace / side), v)
+            const inFace = v % (side * side), a = inFace % side, b = Math.floor(inFace / side)
+            this.shapeVertex(this.geometry, Math.floor(v / (side * side)), a, b, v)
+            moved.push(v)
+            if (Math.min(a, b) < 2 || Math.max(a, b) > n - 2) atEdge = true
         }
         if (last < 0) return
+        // the neighbours lean another way too, and at an edge some of those belong to another face of the cube
+        const leaning = new Set<number>()
+        for (const v of moved) {
+            for (const near of [v, v - 1, v + 1, v - side, v + side]) if (near >= 0 && near < heights.length) leaning.add(near)
+        }
+        if (atEdge) {
+            for (let v = 0; v < heights.length; v++) {
+                const inFace = v % (side * side), a = inFace % side, b = Math.floor(inFace / side)
+                if (a === 0 || b === 0 || a === n || b === n) leaning.add(v)
+            }
+        }
+        for (const v of leaning) this.shadeVertex(this.geometry, v)
+        const normals = this.geometry.getAttribute('normal') as THREE.BufferAttribute
+        const from = atEdge ? 0 : Math.max(0, first - side), to = atEdge ? heights.length - 1 : Math.min(heights.length - 1, last + side)
+        normals.addUpdateRange(from * 3, (to - from + 1) * 3)
+        normals.needsUpdate = true
         for (const name of ['position', 'color']) {
             const attribute = this.geometry.getAttribute(name) as THREE.BufferAttribute
             attribute.addUpdateRange(first * 3, (last - first + 1) * 3)
@@ -152,7 +185,10 @@ export default class Planet {
     }
 
     private createGroundMaterial(): THREE.Material {
-        const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })
+        const material = new THREE.MeshLambertMaterial({
+            vertexColors: true,
+            shadowSide: THREE.DoubleSide, // with only the far sides, light leaks through at the edges
+        })
         // plants are mixed over the ground color, so an update only uploads one byte per vertex
         material.onBeforeCompile = (shader) => {
             shader.uniforms.uAsh = this.ash

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PerspectiveCamera, Vector3 } from 'three';
+import { PerspectiveCamera, Ray, Sphere, Vector3 } from 'three';
 import { BUDGETED, G, GENE_COUNT, SAFE_LAND, SAFE_SWIM, express } from '../src/Engine/Simulation/genes.ts';
 import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
@@ -8,6 +8,8 @@ import type { SimulationSettings } from '../src/Engine/Simulation/simulation.ts'
 import { STRIDE, SnapshotWriter, describe, pick, successor, trace } from '../src/Engine/Simulation/snapshot.ts';
 import { beyondHorizon } from '../src/Engine/World/horizon.ts';
 import Rig from '../src/Engine/rig.ts';
+import { groundNormal } from '../src/Engine/World/ground-normal.ts';
+import { groundInView } from '../src/Engine/World/ground-in-view.ts';
 import { Terrain, faceDirection } from '../src/Engine/Simulation/terrain.ts';
 
 const settings = (overrides: Partial<SimulationSettings> = {}): SimulationSettings => ({
@@ -418,4 +420,49 @@ test('the camera turns around a point on the ground, stays above it and keeps up
         assert.ok(Math.abs(rig.heading.length() - 1) < 1e-6 && Math.abs(rig.heading.dot(rig.focus)) < 1e-6);
     }
     assert.ok(runner.clone().normalize().angleTo(rig.focus) * radius < 0.05, 'fell behind');
+});
+
+test('the shadow map covers all the ground in view, from orbit and from close by', () => {
+    const camera = new PerspectiveCamera(35, 1.5, 0.1, 1000), rig = new Rig(camera), radius = 12;
+    rig.frame(radius);
+    const flat = () => 0;
+    for (const factor of [1, 0.3, 0.3, 0.3]) {
+        rig.zoom(factor);
+        for (let i = 0; i < 200; i++) rig.update(1 / 60, flat);
+        const view = groundInView(camera, radius), point = new Vector3();
+        let seen = 0;
+        for (let x = -0.95; x < 1; x += 0.1) {
+            for (let y = -0.95; y < 1; y += 0.1) {
+                const direction = new Vector3(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
+                if (!new Ray(camera.position, direction).intersectSphere(new Sphere(new Vector3(), radius), point)) continue;
+                seen++;
+                assert.ok(point.distanceTo(view.center) < view.radius * 1.1 + 0.3, `${point.distanceTo(view.center)} of ${view.radius}`);
+            }
+        }
+        assert.ok(seen > 50);
+    }
+});
+
+test('the ground is shaded without seams between the faces of the cube', () => {
+    const { terrain } = new Simulation(settings({ organisms: 0, radius: 6 })), side = terrain.resolution + 1;
+    const shared = new Map<string, [number, number, number][]>(), d = terrain.vertexDirections;
+    let steepest = 1;
+    for (let v = 0; v < terrain.heights.length; v++) {
+        const normal = groundNormal(terrain, v), up = normal[0] * d[v * 3] + normal[1] * d[v * 3 + 1] + normal[2] * d[v * 3 + 2];
+        assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-9 && up > 0, 'not facing out of the ground');
+        steepest = Math.min(steepest, up);
+        const a = v % (side * side) % side, b = Math.floor(v % (side * side) / side);
+        if (a > 0 && b > 0 && a < side - 1 && b < side - 1) continue;
+        const key = [0, 1, 2].map((m) => Math.round(d[v * 3 + m] * 1e4)).join();
+        shared.set(key, [...(shared.get(key) ?? []), normal]);
+    }
+    assert.ok(steepest < 0.8, 'mountains look flat');
+    let pairs = 0;
+    for (const [first, ...rest] of shared.values()) {
+        for (const other of rest) {
+            pairs++;
+            assert.ok(first[0] * other[0] + first[1] * other[1] + first[2] * other[2] > 0.995, 'a seam');
+        }
+    }
+    assert.ok(pairs > side * 11);
 });

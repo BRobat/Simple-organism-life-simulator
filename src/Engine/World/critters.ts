@@ -4,6 +4,7 @@ import { FAR, NEAR, createCritterGeometry } from './critter-geometry.ts'
 import { beyondHorizon } from './horizon.ts'
 import vertexShader from '../shaders/critter/vertex.glsl'
 import fragmentShader from '../shaders/critter/fragment.glsl'
+import shadowShader from '../shaders/critter/shadow.glsl'
 
 const ATTRIBUTES = ['aPrevious', 'aCurrent', 'aHeading', 'aColor', 'aTraits', 'aBody', 'aLook']
 
@@ -22,6 +23,8 @@ interface Level {
 /** Draws every critter and corpse with two instanced draw calls: a detailed model near by, a simple one far away. */
 export default class Critters {
     material: THREE.ShaderMaterial
+    /** Draws them as the sun sees them, for the shadows. */
+    private shadowMaterial: THREE.ShaderMaterial
     /** Latest snapshot. Kept, because what is near changes with the camera even when the simulation is paused. */
     private records: Float32Array
     private count = 0
@@ -44,12 +47,21 @@ export default class Critters {
         this.material = new THREE.ShaderMaterial({
             vertexShader, fragmentShader,
             side: THREE.DoubleSide, // fins and leaves are flat
+            lights: true, // for the shadows on them
             uniforms: {
+                ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights),
+                uEye: { value: new THREE.Vector3() },
                 uBlend: { value: 1 },
                 uTime: { value: 0 },
                 uHop: { value: 1 / gravity },
                 uSunDirection: { value: new THREE.Vector3(1, 0, 0) },
             },
+        })
+        const { uBlend, uTime, uHop, uEye } = this.material.uniforms
+        this.shadowMaterial = new THREE.ShaderMaterial({
+            vertexShader, fragmentShader: shadowShader, side: THREE.DoubleSide,
+            defines: { SHADOW_PASS: '' },
+            uniforms: { uBlend, uTime, uHop, uEye },
         })
         this.near = this.createLevel(scene, createCritterGeometry(NEAR), Math.min(MAX_DETAILED, capacity * 2))
         this.far = this.createLevel(scene, createCritterGeometry(FAR), capacity * 2)
@@ -62,6 +74,8 @@ export default class Critters {
         geometry.instanceCount = 0
         const mesh = new THREE.Mesh(geometry, this.material)
         mesh.frustumCulled = false // the geometry's own bounds say nothing about the instances
+        mesh.castShadow = mesh.receiveShadow = true
+        mesh.customDepthMaterial = this.shadowMaterial
         scene.add(mesh)
         return { geometry, data, capacity, mesh }
     }
@@ -134,6 +148,7 @@ export default class Critters {
         this.material.uniforms.uBlend.value = this.blend(now)
         this.material.uniforms.uTime.value = now / 1000 % 1000
         this.material.uniforms.uSunDirection.value.copy(sunDirection)
+        this.material.uniforms.uEye.value.copy(camera)
         if (this.stale || this.sortedFrom.distanceToSquared(camera) > 0.04) this.sort(camera)
     }
 
@@ -143,5 +158,6 @@ export default class Critters {
             geometry.dispose()
         }
         this.material.dispose()
+        this.shadowMaterial.dispose()
     }
 }

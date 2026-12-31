@@ -14,6 +14,13 @@ varying float vEffect;
 varying float vSick;
 varying float vPattern;
 
+#include <common>
+#include <packing>
+#include <bsdfs>
+#include <lights_pars_begin>
+#include <shadowmap_pars_fragment>
+#include <shadowmask_pars_fragment>
+
 void main() {
     int part = int(vPart + 0.5);
     float armor = vTraits.y;
@@ -60,7 +67,7 @@ void main() {
     float day = smoothstep(-0.15, 0.25, dot(up, uSunDirection));
     // light bleeds a little around soft bodies, and through thin leaves
     float wrap = part == 7 || part == 8 ? 0.6 : 0.25;
-    float sun = max(0.0, (dot(normal, uSunDirection) + wrap) / (1.0 + wrap)) * day;
+    float sun = max(0.0, (dot(normal, uSunDirection) + wrap) / (1.0 + wrap)) * day * getShadowMask();
     float sky = 0.5 + 0.5 * dot(normal, up);
     vec3 light = vec3(1.4, 1.27, 1.06) * sun + mix(vec3(0.1, 0.08, 0.06), vec3(0.2, 0.26, 0.36), sky) * (0.45 + 0.55 * day)
         + 0.16 * max(0.0, dot(normal, view));

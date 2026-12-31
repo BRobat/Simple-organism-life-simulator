@@ -41,6 +41,8 @@ Critters are two instanced draw calls (`World/critters.ts`): a detailed model ne
 Both contain every body part a critter can have (`World/critter-geometry.ts`), and `shaders/critter/vertex.glsl` shapes and
 poses them from the traits (`Simulation/body.ts`). They walk continuously; the hopping is only an animation there.
 
+The sun's shadow map (`World/light.ts`) only covers the ground in view. `World/soft-shadows.ts` smooths its edges.
+
 The camera (`rig.ts`, `camera.ts`) hangs on an arm fixed to a point on the ground, so moving slides that point over the planet
 and turning, tilting and zooming go around it. When it follows a critter, the critter is that point. If the critter dies,
 the worker selects a relative (`successor` in `snapshot.ts`), and the camera glides over.

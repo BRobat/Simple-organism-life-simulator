@@ -240,7 +240,8 @@ summary.panel-title {
     justify-content: space-between;
     gap: 16px;
 
-    span:first-child {
+    span:first-child,
+    label {
         white-space: nowrap;
         color: var(--text-dim);
     }

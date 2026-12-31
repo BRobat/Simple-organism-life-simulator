@@ -16,6 +16,7 @@ attribute vec4 aLook;     // growth, fullness, individual number 0 to 1, activit
 uniform float uBlend;     // 0 at the previous snapshot, 1 at the current one
 uniform float uTime;
 uniform float uHop;
+uniform vec3 uEye;         // the viewer, also while the shadows are drawn
 
 varying vec3 vNormal;
 varying vec3 vWorld;
@@ -30,6 +31,11 @@ varying float vSelected;
 varying float vEffect;
 varying float vSick;
 varying float vPattern;
+
+#ifndef SHADOW_PASS
+#include <common>
+#include <shadowmap_pars_vertex>
+#endif
 
 float bit(float state, float value) {
     return mod(floor(state / value), 2.0);
@@ -203,7 +209,7 @@ void main() {
     p.y += height;
     vec3 ground = mix(aPrevious.xyz, aCurrent.xyz, uBlend);
     // from orbit they are drawn a little bigger, or they would hardly be seen
-    p *= grow * (0.92 + 0.5 * smoothstep(8.0, 35.0, distance(cameraPosition, ground)));
+    p *= grow * (0.92 + 0.5 * smoothstep(8.0, 35.0, distance(uEye, ground)));
 
     vec3 up = normalize(ground);
     vec3 forward = aHeading.xyz - up * dot(aHeading.xyz, up);
@@ -223,4 +229,10 @@ void main() {
     vEffect = floor(state / 32.0);
     vPattern = aLook.z;
     gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+
+#ifndef SHADOW_PASS
+    vec4 worldPosition = vec4(world, 1.0);
+    vec3 transformedNormal = (viewMatrix * vec4(normalize(vNormal), 0.0)).xyz;
+    #include <shadowmap_vertex>
+#endif
 }

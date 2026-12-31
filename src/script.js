@@ -103,6 +103,9 @@ byId('speedInput').addEventListener('input', (event) => {
     byId('speedValue').innerText = speed === 0 ? 'paused' : `${speed}x`
 })
 
+// drawing shadows takes about as long as drawing the rest
+byId('shadowsInput').addEventListener('change', (event) => { engine.world.light.sun.castShadow = event.target.checked })
+
 // --- Restart settings ---
 
 const SETTINGS = [
