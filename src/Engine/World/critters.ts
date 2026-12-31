@@ -6,7 +6,7 @@ import vertexShader from '../shaders/critter/vertex.glsl'
 import fragmentShader from '../shaders/critter/fragment.glsl'
 import shadowShader from '../shaders/critter/shadow.glsl'
 
-const ATTRIBUTES = ['aPrevious', 'aCurrent', 'aHeading', 'aColor', 'aTraits', 'aBody', 'aLook']
+const ATTRIBUTES = ['aPrevious', 'aCurrent', 'aHeading', 'aColor', 'aTraits', 'aBody', 'aLook', 'aHands']
 
 /** Most detailed critters at once, so that zooming into a crowd stays fast. */
 const MAX_DETAILED = 1500

@@ -2,6 +2,7 @@ import { BODY_SHAPE, writeBody } from './body.ts';
 import { FIRST_MARKER, G, GENE_COUNT, ROOTED, SAFE_LAND, SAFE_SWIM, express, founderGenes, inherit, plantGenes, randomGenes } from './genes.ts';
 import type { TraitName, Traits } from './genes.ts';
 import { Grid } from './grid.ts';
+import { Item, Items, bitOf } from './items.ts';
 import { Random } from './random.ts';
 import { Terrain } from './terrain.ts';
 import type { Brush, Vec3 } from './terrain.ts';
@@ -103,6 +104,24 @@ const SICK_DAMAGE = 0.2;
 const COOLING = 0.9965;
 const RECOVERED_TICKS = 1500;  // protected after getting well
 
+// Things and what they are used for. Everybody has to find out alone, or see somebody else do it.
+const ITEM_DENSITY = 1.2;      // most of them per unit of area
+const STONES_APPEAR = 0.5;     // per tick, when there are none
+const STICK_FALLS = 0.004;     // chance per stride of a grown tree
+const BONE_REMAINS = 0.35;     // chance per carcass
+const STICK_LIFE = 7000;
+const BONE_LIFE = 5000;
+const STONE_LIFE = 40000;
+const ITEM_SIGHT = 0.6;
+const DISCOVERY = 0.05;        // chance per use, for somebody very clever who does not know yet
+const IMITATION = 0.3;         // chance per look at somebody who shows how
+const SHOWING = 25;            // ticks a use can be seen
+const WEAR = 0.012;            // chance per blow that a tool breaks. Bites come every tick, and count for less
+const STONE_CRACKS = 0.7;      // share of the armor it takes away
+const EASY = 10;                // hitting with a bone is so obvious that it is found out this much faster
+const STICK_REACH = 0.7;
+const BONE_FORCE = 1;          // that much more damage
+
 /** Critters whose colors differ less than this are one species. */
 export const KIN_DISTANCE_SQ = 0.16 ** 2;
 const ATTACK_COOLDOWN = 12;
@@ -199,6 +218,19 @@ export class Simulation {
     /** What it looked like when it died, see body.ts. */
     readonly corpseBody: Float32Array;
 
+    readonly items: Items;
+    /** What an animal has in its hands, see Item, and the uses it knows, one bit each. */
+    readonly holding: Uint8Array;
+    readonly knows: Uint8Array;
+    /** Tick at which it last used its tool, for others to see. */
+    readonly usedAt: Int32Array;
+    /** The item it is on its way to, or -1. */
+    private readonly wanted: Int32Array;
+    /** Uses found out alone, and seen from others. */
+    discoveries = 0;
+    lessons = 0;
+    private readonly worth = new Float32Array(4);
+
     /** Energy ripe in the fruit of a plant. */
     readonly ripe: Float32Array;
     /** The seed an animal has eaten: ticks until it drops, and its genes. */
@@ -258,6 +290,9 @@ export class Simulation {
         this.targetUid = new Int32Array(n);
         this.mate = new Int32Array(n).fill(-1);
         this.meat = f(); this.corpseMeat = f(); this.corpseRadius = f(); this.corpseColor = f(n * 3); this.corpseBody = f(n * BODY_SHAPE);
+        this.holding = new Uint8Array(n); this.knows = new Uint8Array(n);
+        this.usedAt = new Int32Array(n).fill(-SHOWING); this.wanted = new Int32Array(n).fill(-1);
+        this.items = new Items(Math.ceil(ITEM_DENSITY * 4 * Math.PI * settings.radius ** 2), settings.radius + this.terrain.ceiling + 0.1);
         this.ripe = f(); this.carried = new Int16Array(n); this.seeds = f(n * GENE_COUNT); this.seedGeneration = new Int32Array(n);
         this.freeCritters = Int32Array.from({ length: n }, (_, i) => n - 1 - i);
         this.freeCorpses = Int32Array.from({ length: n }, (_, i) => 2 * n - 1 - i);
@@ -282,6 +317,7 @@ export class Simulation {
 
         this.disasters = new Disasters(this.terrain, new Random(settings.seed + 13), settings.volcanoes);
         this.populate();
+        for (let k = this.items.capacity; k > 0; k--) this.addStone();
     }
 
     private populate(): void {
@@ -353,6 +389,9 @@ export class Simulation {
         this.alive[this.population++] = i;
         if (traits.rooted) this.plants++;
         this.ripe[i] = this.carried[i] = 0;
+        this.holding[i] = this.knows[i] = 0;
+        this.usedAt[i] = -SHOWING;
+        this.wanted[i] = -1;
         this.uid[i] = this.nextUid++;
         this.growth[i] = growth;
         this.energy[i] = energyShare * traits.maxEnergy;
@@ -415,6 +454,7 @@ export class Simulation {
         }
         this.weather();
         this.decay();
+        this.scatter();
 
         // The grid may lag a few ticks: queries test real positions, and nobody gets far in that time.
         if (this.tick % THINK_INTERVAL === 1) {
@@ -422,6 +462,7 @@ export class Simulation {
             this.gridIds.set(this.dead.subarray(0, this.corpses), count);
             this.grid.build(this.gridIds, count + this.corpses, this.x, this.y, this.z);
         }
+        if (this.tick % PLANT_GRID_INTERVAL === 2) this.items.index();
         // a slot may have changed hands since then, which whoever reads the grid has to check
         if (this.tick % PLANT_GRID_INTERVAL === 1) this.plantGrid.build(this.gridIds, this.gather(1), this.x, this.y, this.z);
 
@@ -465,6 +506,14 @@ export class Simulation {
             const x = this.x[id], y = this.y[id], z = this.z[id];
             const r = (this.terrain.radius + Math.max(0, this.terrain.heightAt(x, y, z))) / Math.sqrt(x * x + y * y + z * z);
             this.x[id] = x * r; this.y[id] = y * r; this.z[id] = z * r;
+        }
+        const { items } = this;
+        for (let k = items.count - 1; k >= 0; k--) {
+            const id = items.ids[k], x = items.x[id], y = items.y[id], z = items.z[id], length = Math.sqrt(x * x + y * y + z * z);
+            if (Math.acos(Math.min(1, (x * direction[0] + y * direction[1] + z * direction[2]) / length)) * this.terrain.radius > reach + 0.1) continue;
+            const h = this.terrain.heightAt(x, y, z), r = (this.terrain.radius + h) / length;
+            if (h < 0) { items.removeAt(k); continue; }
+            items.x[id] = x * r; items.y[id] = y * r; items.z[id] = z * r;
         }
     }
 
@@ -533,10 +582,87 @@ export class Simulation {
             this.meat[c] -= rotten;
             this.litterAt(this.cell[id], rotten);
             if (this.meat[c] > 0.5) continue;
+            if (this.random.next() < BONE_REMAINS * this.items.room(Item.BONE)) this.drop(Item.BONE, id, BONE_LIFE);
             this.dead[k] = this.dead[--this.corpses];
             this.freeCorpses[n - 1 - this.corpses] = id;
             this.uid[id] = 0;
         }
+    }
+
+    /** New stones come to light, and things on the ground rot away. */
+    private scatter(): void {
+        const { items } = this;
+        if (this.random.next() < STONES_APPEAR * items.room(Item.STONE)) this.addStone();
+        // each is looked at once in 64 ticks
+        for (let k = items.count - 1 - this.tick % 64; k >= 0; k -= 64) {
+            const id = items.ids[k];
+            this.terrain.heightAt(items.x[id], items.y[id], items.z[id]);
+            const cell = this.terrain.cell;
+            const burnt = this.disasters.heat[cell] > BURNING && items.kind[id] !== Item.STONE;
+            if ((items.left[id] -= 64) > 0 && !burnt) continue;
+            if (items.kind[id] === Item.STICK) this.litterAt(cell, 4);
+            items.removeAt(k);
+        }
+    }
+
+    /** Tries one random spot for a stone. They lie in the mountains and where a volcano was, and seldom elsewhere. */
+    private addStone(): void {
+        const { random, terrain } = this;
+        const y = random.signed(), angle = random.next() * Math.PI * 2, ring = Math.sqrt(1 - y * y);
+        const x = ring * Math.cos(angle), z = ring * Math.sin(angle), h = terrain.heightAt(x, y, z);
+        if (h <= 0.02) return;
+        const chance = Math.max(0.2, Math.min(1, h / terrain.scale / 0.35), this.disasters.heat[terrain.cell] > 0.02 ? 1 : 0);
+        const r = terrain.radius + h;
+        if (random.next() < chance) this.items.add(Item.STONE, x * r, y * r, z * r, STONE_LIFE);
+    }
+
+    /** Leaves a thing next to a body. In water it is lost. */
+    private drop(kind: number, id: number, life: number, spread = 0.03): void {
+        const { random, terrain } = this;
+        const x = this.x[id] + random.signed() * spread, y = this.y[id] + random.signed() * spread, z = this.z[id] + random.signed() * spread;
+        const h = terrain.heightAt(x, y, z), scale = (terrain.radius + h) / Math.sqrt(x * x + y * y + z * z);
+        if (h > 0) this.items.add(kind, x * scale, y * scale, z * scale, life);
+    }
+
+    /** What each kind of thing is worth to a critter, by how it lives. What it does not know yet only makes it curious. */
+    private judge(i: number): Float32Array {
+        const t = this.traits, { worth } = this, curious = t.wits[i];
+        const plants = t.plantGain[i], meat = t.meatGain[i], brave = this.genes[i * GENE_COUNT + G.aggression];
+        for (let kind = 1; kind <= 3; kind++) {
+            const use = kind === Item.STICK ? plants : kind === Item.STONE ? 0.5 * plants + 0.7 * meat : meat + 0.3 * brave;
+            worth[kind] = use * (this.knows[i] & bitOf(kind) ? 1 : 0.6 * curious);
+        }
+        return worth;
+    }
+
+    /** True when it holds this and knows what to do with it. */
+    private wields(i: number, kind: number): boolean {
+        return this.holding[i] === kind && (this.knows[i] & bitOf(kind)) !== 0;
+    }
+
+    /** A chance to use what it holds. `share` is how much this moment counts, from 0 to 1. Returns whether it helps. */
+    private use(i: number, kind: number, share: number): boolean {
+        if (this.holding[i] !== kind) return false;
+        const { random } = this;
+        if ((this.knows[i] & bitOf(kind)) === 0) {
+            if (random.next() >= DISCOVERY * this.traits.wits[i] * share * (kind === Item.BONE ? EASY : 1)) return false;
+            this.knows[i] |= bitOf(kind);
+            this.discoveries++;
+        }
+        this.usedAt[i] = this.tick;
+        if (random.next() < WEAR * share) this.holding[i] = 0;
+        return true;
+    }
+
+    /** How much of a tool's effect it gets out of it. */
+    private skill(i: number): number {
+        return 0.4 + 0.6 * this.traits.grasp[i];
+    }
+
+    /** Armor that is left of j's against i. */
+    private armorAgainst(i: number, j: number): number {
+        const armor = this.traits.armor[j];
+        return this.wields(i, Item.STONE) ? armor * (1 - STONE_CRACKS * this.skill(i)) : armor;
     }
 
     /** True while the critter's target still exists. */
@@ -553,7 +679,8 @@ export class Simulation {
     /** Fighting strength right now: how hard it hits times how much it can take. Cached in `strength`. */
     private menace(i: number): number {
         const t = this.traits;
-        return t.damage[i] * this.growth[i] * this.hp[i] / (1.05 - t.armor[i]);
+        const armed = this.wields(i, Item.BONE) ? 1 + BONE_FORCE * this.skill(i) : 1;
+        return t.damage[i] * armed * this.growth[i] * this.hp[i] / (1.05 - t.armor[i]);
     }
 
     /** Looks around and decides where to go and what for. */
@@ -579,6 +706,8 @@ export class Simulation {
         let best = -1, bestScore = 0;
         let mate = -1, mateSq = 0.4 * 0.4;
         let budget = MAX_NEIGHBOURS;
+        // only who has hands has any use for it
+        const pupil = t.grasp[i] > 0 && this.knows[i] !== 7 ? IMITATION * t.wits[i] : 0;
 
         const x0 = grid.coordinate(px - vision), x1 = grid.coordinate(px + vision);
         const y0 = grid.coordinate(py - vision), y1 = grid.coordinate(py + vision);
@@ -605,6 +734,11 @@ export class Simulation {
                         const score = myMeat * (0.3 + hunger) * Math.min(1.5, meat[j - n] / 25) / (d + 0.3);
                         if (score > bestScore && myMeat > 0.08 && hunger > 0.05) { bestScore = score; best = j; }
                         continue;
+                    }
+
+                    if (pupil > 0 && this.tick - this.usedAt[j] < SHOWING && this.holding[j] > 0) {
+                        const bit = bitOf(this.holding[j]);
+                        if ((this.knows[i] & bit) === 0 && random.next() < pupil) { this.knows[i] |= bit; this.lessons++; }
                     }
 
                     const gj = j * GENE_COUNT;
@@ -761,6 +895,36 @@ export class Simulation {
             wx += hx * 0.5 + sx * turn; wy += hy * 0.5 + sy * turn; wz += hz * 0.5 + sz * turn;
         }
 
+        // empty hands look for something to pick up, unless there is something more urgent
+        if (t.grasp[i] > 0 && (activity === Activity.WANDER || activity === Activity.REST || activity === Activity.GRAZE || activity === Activity.FEED)) {
+            const { items } = this;
+            if (this.holding[i] > 0) {
+                // what turns out to be no use is dropped again
+                if (this.knows[i] & bitOf(this.holding[i]) ? false : random.next() < 0.004) {
+                    this.drop(this.holding[i], i, BONE_LIFE);
+                    this.holding[i] = 0;
+                }
+            } else {
+                let item = this.wanted[i];
+                if (item < 0 && random.next() < 0.25) item = items.best(px, py, pz, ITEM_SIGHT, this.judge(i));
+                if (item >= 0 && items.kind[item] === 0) item = -1;
+                this.wanted[i] = item;
+                if (item >= 0) {
+                    const dx = items.x[item] - px, dy = items.y[item] - py, dz = items.z[item] - pz, d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-4;
+                    if (d < size + 0.06) {
+                        this.holding[i] = items.kind[item];
+                        items.remove(item);
+                        this.wanted[i] = -1;
+                    } else if (d > ITEM_SIGHT * 1.3 || random.next() < 0.01) {
+                        this.wanted[i] = -1;
+                    } else if (activity !== Activity.FEED && (activity !== Activity.GRAZE || hunger < 0.4)) {
+                        wx += dx / d * 2.5; wy += dy / d * 2.5; wz += dz / d * 2.5;
+                        throttle = Math.max(throttle, 0.4);
+                    }
+                }
+            }
+        }
+
         if (kin > 0) {
             const w = (social * 2 - 1) * 0.9 / (kin * vision);
             wx += kinX * w; wy += kinY * w; wz += kinZ * w;
@@ -801,10 +965,10 @@ export class Simulation {
                     if (dSq > sightSq) continue;
                     // do not chase what cannot be followed
                     if (this.inWater[j] ? t.swim[i] < SAFE_SWIM : t.swim[i] > SAFE_LAND) continue;
-                    const leaves = this.foliage(j) * Math.min(1, this.hp[j] / 12) * this.withinReach(i, j) * (1 - t.armor[j]);
+                    const leaves = this.foliage(j) * Math.min(1, this.hp[j] / 12) * this.withinReach(i, j) * (1 - this.armorAgainst(i, j));
                     const fruit = this.ripe[j] > 1 ? 1.5 : 0;
                     if (leaves < 0.03 && fruit === 0) continue;
-                    const score = (leaves + fruit) * (1 - t.poison[j] * taste) / (Math.sqrt(dSq) + 0.15);
+                    const score = (leaves + fruit) * (1 - t.poison[j] * Math.min(1, taste + 0.5 * t.wits[i])) / (Math.sqrt(dSq) + 0.15);
                     if (score > bestScore) { bestScore = score; best = j; }
                     if (--budget === 0) return best;
                 }
@@ -823,7 +987,8 @@ export class Simulation {
     /** Share of a plant's leaves that an animal can get at. Climbers get to the top of trees. */
     private withinReach(i: number, j: number): number {
         const t = this.traits, tall = t.tall[j] * this.growth[j];
-        const reach = 2.6 * t.radius[i] * this.growth[i] + 0.35 * (t.maxSlope[i] - 0.3);
+        const reach = 2.6 * t.radius[i] * this.growth[i] + 0.35 * (t.maxSlope[i] - 0.3) + 0.08 * t.grasp[i]
+            + (this.wields(i, Item.STICK) ? STICK_REACH * this.skill(i) : 0);
         return reach >= tall ? 1 : Math.max(0.04, (reach / tall) ** 2);
     }
 
@@ -871,7 +1036,7 @@ export class Simulation {
         if (this.cooldown[i] > 0) this.cooldown[i] -= pace;
         if (this.target[i] >= 0) e = this.engage(i, e, appetite);
         e -= this.move(i, body);
-        if (this.carried[i] > 0 && --this.carried[i] === 0) this.drop(i);
+        if (this.carried[i] > 0 && --this.carried[i] === 0) this.sow(i);
 
         if (this.sick[i] !== 0) {
             if (this.sick[i] < 0) this.sick[i]++;
@@ -950,7 +1115,9 @@ export class Simulation {
         this.show(j, Effect.HURT);
         const social = this.genes[j * GENE_COUNT + G.social];
         // kin around the victim get in the way
-        const damage = t.damage[i] * this.growth[i] * (1 - t.armor[j]) / (1 + 0.1 * social * Math.min(8, this.kin[j]));
+        if (t.armor[j] > 0.2) this.use(i, Item.STONE, 1);
+        const force = this.use(i, Item.BONE, 1) ? 1 + BONE_FORCE * this.skill(i) : 1;
+        const damage = t.damage[i] * force * this.growth[i] * (1 - this.armorAgainst(i, j)) / (1 + 0.1 * social * Math.min(8, this.kin[j]));
         this.hp[j] -= damage;
         this.alarm[j] = ALARM_TICKS;
         // hit back if brave or strong enough, otherwise run
@@ -965,7 +1132,7 @@ export class Simulation {
         const t = this.traits, { hp, ripe } = this;
         if (ripe[j] > 0) {
             // fruit are easy to eat, even for those who live off meat, and there are seeds in them
-            const bite = Math.min(ripe[j], FEED_RATE * appetite), gain = bite * Math.max(t.plantGain[i], 0.4 * t.meatGain[i]);
+            const bite = Math.min(ripe[j], FEED_RATE * appetite * (1 + 0.5 * t.grasp[i])), gain = bite * Math.max(t.plantGain[i], 0.4 * t.meatGain[i]);
             ripe[j] -= bite;
             if (this.carried[i] === 0 && this.random.next() < 0.08) {
                 this.carried[i] = 100 + this.random.next() * SEED_LIFE;
@@ -975,13 +1142,19 @@ export class Simulation {
             this.eaten[i * 3 + 1] += gain;
             return gain;
         }
+        // what is too high or too hard makes it try things
+        if (this.holding[i] > 0) {
+            if (t.armor[j] > 0.2) this.use(i, Item.STONE, 0.1);
+            if (t.tall[j] * this.growth[j] > 2.6 * t.radius[i] * this.growth[i]) this.use(i, Item.STICK, 0.1);
+        }
+        const armor = this.armorAgainst(i, j);
         const left = this.foliage(j), full = t.maxHp[j] * this.growth[j] ** 2;
         const bite = Math.min(this.growth[j] < SPROUT ? hp[j] : left * full,
-            GRAZE_RATE * appetite * this.withinReach(i, j) * (1 - t.armor[j]) * left / (left + 0.12));
+            GRAZE_RATE * appetite * this.withinReach(i, j) * (1 - armor) * left / (left + 0.12));
         hp[j] -= bite;
         // thorns prick and poison hurts, unless the body has learned to deal with it
         const harm = t.poison[j] * (1 - 0.8 * t.resistance[i]);
-        this.hp[i] -= bite * (0.6 * harm + 0.1 * t.armor[j]);
+        this.hp[i] -= bite * (0.6 * harm + 0.1 * armor);
         this.litterAt(this.cell[i], bite * DROPPINGS);
         const gain = bite * t.plantGain[i] * (1 - 0.6 * harm);
         this.eaten[i * 3 + 1] += gain;
@@ -1048,6 +1221,7 @@ export class Simulation {
             hp[i] = Math.min(t.maxHp[i] * growth[i] ** 2, hp[i] + grown * 2 * growth[i] * t.maxHp[i]);
             e -= grown * 2 * growth[i] * GROWTH_COST * t.mass[i];
         } else {
+            if (t.tall[i] > 0.32 && this.random.next() < STICK_FALLS * this.items.room(Item.STICK)) this.drop(Item.STICK, i, STICK_LIFE, 0.05 + t.radius[i]);
             if (this.ripe[i] < t.fruit[i] && e > maxEnergy * 0.45) {
                 const ripened = Math.min(t.fruit[i] - this.ripe[i], t.fruit[i] * RIPENING * pace * dt);
                 this.ripe[i] += ripened;
@@ -1092,9 +1266,9 @@ export class Simulation {
     }
 
     /** Whether there is a gap between the plants here that a seed can grow in. */
-    private roomAt(x: number, y: number, z: number): boolean {
+    private roomAt(x: number, y: number, z: number, elbow: number): boolean {
         const { plantGrid: grid, uid, traits: t, growth } = this;
-        const scale = (this.terrain.radius + Math.max(0, this.terrain.heightAt(x, y, z))) / Math.sqrt(x * x + y * y + z * z), near = ELBOW_ROOM + 0.2;
+        const scale = (this.terrain.radius + Math.max(0, this.terrain.heightAt(x, y, z))) / Math.sqrt(x * x + y * y + z * z), near = elbow + 0.2;
         x *= scale; y *= scale; z *= scale;
         const x0 = grid.coordinate(x - near), x1 = grid.coordinate(x + near);
         for (let cz = grid.coordinate(z - near); cz <= grid.coordinate(z + near); cz++) {
@@ -1103,7 +1277,7 @@ export class Simulation {
                 for (let s = grid.start[row + x0]; s < end; s++) {
                     const j = grid.items[s];
                     if (uid[j] === 0 || t.rooted[j] === 0) continue;
-                    const dx = this.x[j] - x, dy = this.y[j] - y, dz = this.z[j] - z, gap = ELBOW_ROOM + 0.8 * t.radius[j] * growth[j];
+                    const dx = this.x[j] - x, dy = this.y[j] - y, dz = this.z[j] - z, gap = elbow * (1 + 5 * t.radius[j] * growth[j]);
                     if (dx * dx + dy * dy + dz * dz < gap * gap) return false;
                 }
             }
@@ -1146,7 +1320,7 @@ export class Simulation {
     }
 
     /** An animal gets rid of a seed it has eaten, with something to grow on. */
-    private drop(i: number): void {
+    private sow(i: number): void {
         if (this.population >= this.capacity) return;
         const child = this.freeCritters[this.capacity - 1 - this.population];
         inherit(this.random, this.seeds, i * GENE_COUNT, -1, child * GENE_COUNT, this.genes);
@@ -1212,6 +1386,8 @@ export class Simulation {
         const plant = t.rooted[i] === 1;
         // tall plants let their seeds fly further
         const spread = plant ? 0.2 + 0.25 * random.next() + 0.9 * t.tall[i] : 0.12;
+        // mushrooms are at home under trees
+        const elbow = t.meatGain[i] > t.photoGain[i] ? 0.5 * ELBOW_ROOM : ELBOW_ROOM;
         for (let c = 0; c < litter && this.population < n; c++) {
             const child = this.freeCritters[n - 1 - this.population], g = child * GENE_COUNT;
             inherit(random, this.genes, i * GENE_COUNT, paired ? partner * GENE_COUNT : -1, g);
@@ -1219,7 +1395,7 @@ export class Simulation {
             if (rooted ? this.plants >= this.settings.maxPlants : this.animals >= this.settings.maxPopulation) continue;
             const x = this.x[i] + random.signed() * spread, y = this.y[i] + random.signed() * spread, z = this.z[i] + random.signed() * spread;
             // a seed in the wrong element is lost, and so is one that lands on somebody else
-            if (plant && (this.terrain.heightAt(x, y, z) < 0 !== this.height[i] < 0 || !this.roomAt(x, y, z))) continue;
+            if (plant && (this.terrain.heightAt(x, y, z) < 0 !== this.height[i] < 0 || !this.roomAt(x, y, z, elbow))) continue;
             this.spawn(child, x, y, z, t.birthSize[i], 0);
             this.energy[child] = Math.min(share, this.traits.maxEnergy[child]);
             this.generation[child] = this.generation[i] + 1;
@@ -1244,6 +1420,7 @@ export class Simulation {
         } else {
             this.deaths[cause]++;
             this.leaveBody(i);
+            if (this.holding[i] > 0) this.drop(this.holding[i], i, BONE_LIFE);
         }
         this.uid[i] = 0;
         this.alive[k] = this.alive[--this.population];

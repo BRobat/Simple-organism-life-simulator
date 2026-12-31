@@ -3,6 +3,7 @@ import Engine from '../engine.ts'
 import Planet from './planet.ts'
 import Critters from './critters.ts'
 import Plants from './plants.ts'
+import GroundItems from './items.ts'
 import DisasterEffects from './disasters.ts'
 import LightSource from './light.ts'
 import Sun from './sun.ts'
@@ -26,6 +27,7 @@ export default class World {
     planet?: Planet
     critters?: Critters
     plants?: Plants
+    items?: GroundItems
     effects?: DisasterEffects
     disasters: DisasterState[] = []
 
@@ -81,6 +83,9 @@ export default class World {
             this.effects = new DisasterEffects(this.scene, this.planet.map)
         } else if (message.type === 'ground') {
             this.planet?.setGround(message.soil, message.moisture, message.heat)
+        } else if (message.type === 'items') {
+            this.items ??= new GroundItems(this.scene, message.room)
+            this.items.set(message.items)
         } else if (message.type === 'plants') {
             this.plants?.setSnapshot(new Float32Array(message.buffer), message.count)
             this.send({ type: 'recycle', buffer: message.buffer, plants: true }, [message.buffer])
@@ -166,8 +171,9 @@ export default class World {
         this.planet?.dispose()
         this.critters?.dispose()
         this.plants?.dispose()
+        this.items?.dispose()
         this.effects?.dispose()
-        this.planet = this.critters = this.plants = this.effects = this.worker = undefined
+        this.planet = this.critters = this.plants = this.items = this.effects = this.worker = undefined
         this.disasters = []
     }
 }

@@ -11,6 +11,7 @@ attribute vec4 aHeading;  // direction, hop phase
 attribute vec4 aColor;    // rgb, state bits
 attribute vec4 aTraits;   // swimming, armor, diet, photosynthesis
 attribute vec4 aBody;     // walking, climbing, attack, vision
+attribute vec4 aHands;    // how well it holds things, brain, what it holds, whether it is using it
 attribute vec4 aLook;     // growth, fullness, individual number 0 to 1, activity. Corpses: freshness and what still shows
 
 uniform float uBlend;     // 0 at the previous snapshot, 1 at the current one
@@ -74,7 +75,7 @@ void main() {
     body.xy *= 1.0 + 0.03 * breath;
     float legLength = (0.42 + 0.5 * walking) * (1.0 - 0.55 * swim) * (1.0 - 0.3 * baby);
     float crouch = asleep * (1.0 - water) * 0.75;
-    float headSize = 0.5 + 0.13 * baby + 0.07 * diet;
+    float headSize = 0.5 + 0.13 * baby + 0.07 * diet + 0.1 * aHands.y;
 
     // the body is narrow at the hips, and what grows on it has to follow
     float slim = 0.28 + 0.25 * swim;
@@ -179,6 +180,28 @@ void main() {
         p = mix(p, fold, asleep * 0.8) * size;
         p.xz += along * along * 0.09 * vec2(sin(uTime * 1.8 + aSide + own), cos(uTime * 1.5 + aSide)) * alive;
         p += base * body * 0.96;
+    } else if (part >= 10) {
+        // arms at the chest. The right one swings its tool
+        float right = part == 10 ? step(0.0, aSide) : 1.0;
+        float arm = smoothstep(0.02, 0.35, aHands.x), full = step(0.5, aHands.z) * right;
+        float swing = aHands.w * right * sin(uTime * 14.0) * 0.6;
+        float reach = 0.34 + 0.22 * arm;
+        float raise = mix(0.5 + 0.25 * stride * aSide, 1.55, full) + swing + 0.12 * breath;
+        mat3 pose = turnX(-raise) * turnZ((part == 10 ? aSide : 1.0) * 0.25);
+        vec3 shoulder = vec3((part == 10 ? aSide : 1.0) * body.x * 0.62, body.y * 0.12, body.z * 0.62);
+        if (part == 10) {
+            along = -p.y;
+            grow = step(0.05, arm);
+            p = vec3(p.x * 0.085, p.y * reach, p.z * 0.085);
+        } else {
+            grow = step(abs(aHands.z - float(part) + 10.0), 0.5) * step(0.05, arm);
+            // held upright in the hand
+            float size = part == 11 ? 0.75 : part == 12 ? 1.5 : 1.15;
+            p = turnX(raise * 0.75) * ((p - vec3(0.0, 0.2, 0.0)) * size) + vec3(0.0, -reach, 0.0);
+            n = turnX(raise * 0.75) * n;
+        }
+        p = pose * p + shoulder;
+        n = pose * n;
     } else {
         grow = step(0.12, armor);
         float size = smoothstep(0.1, 0.65, armor);

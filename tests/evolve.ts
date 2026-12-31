@@ -25,7 +25,7 @@ for (let t = 1; t <= ticks; t++) {
         + `deaths ${JSON.stringify(stats.deaths)}`);
     console.log(`${stats.plants} plants, trees ${share(stats.trees, p)}, cacti ${share(stats.cacti, p)}, seaweed ${share(stats.seaweeds, p)}, `
         + `mushrooms ${share(stats.mushrooms, p)}, traps ${share(stats.traps, p)}; ${stats.plantBirths} sprouted, `
-        + `${stats.plantDeaths} died, ${stats.plantsEaten} of them eaten, ${stats.tookRoot} born to animals, ${stats.pulledUp} animals born to plants; soil ${soil.toFixed(2)}, litter ${(s.litter.reduce((sum, value) => sum + value, 0) / s.litter.length).toFixed(2)}`);
+        + `${stats.plantDeaths} died, ${stats.plantsEaten} of them eaten, ${stats.tookRoot} born to animals, ${stats.pulledUp} animals born to plants; ${stats.holding} hold something, know stone/stick/bone ${stats.knowing.join('/')}, on the ground ${stats.lying.join('/')}, ${stats.discoveries} discoveries, ${stats.lessons} lessons; soil ${soil.toFixed(2)}, litter ${(s.litter.reduce((sum, value) => sum + value, 0) / s.litter.length).toFixed(2)}`);
     // mean and standard deviation: a deviation near 0 means everyone has settled on the same value
     for (const rooted of [0, 1]) console.log((rooted ? 'plants:  ' : 'animals: ') + GENES.slice(0, FIRST_MARKER).map((name, g) => {
         let sum = 0, squares = 0, count = 0;

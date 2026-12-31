@@ -1,8 +1,8 @@
 import * as THREE from 'three'
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 /** Parts of the body. The vertex shader poses each one according to the critter's traits. */
-export const Part = { BODY: 0, HEAD: 1, EYE: 2, EAR: 3, HORN: 4, LEG: 5, TAIL: 6, FIN: 7, LEAF: 8, SPIKE: 9 } as const
+export const Part = { BODY: 0, HEAD: 1, EYE: 2, EAR: 3, HORN: 4, LEG: 5, TAIL: 6, FIN: 7, LEAF: 8, SPIKE: 9, ARM: 10, STONE: 11, STICK: 12, BONE: 13 } as const
 
 /** How finely each part is built. */
 interface Detail {
@@ -57,6 +57,13 @@ export function createCritterGeometry(detail: Detail): THREE.InstancedBufferGeom
         for (const front of [-1, 1]) add(leg(detail), Part.LEG, side, [side, 0, front])
     }
 
+    // arms, and whatever is in the right hand
+    for (const side of [-1, 1]) add(leg(detail), Part.ARM, side)
+    const near = detail.eye !== undefined
+    add(stone(), Part.STONE)
+    add(stick(near ? 5 : 3), Part.STICK)
+    add(near ? bone() : stick(3), Part.BONE)
+
     const tail = cone(detail)
     tail.rotateX(-Math.PI / 2) // points backwards
     add(tail, Part.TAIL)
@@ -91,6 +98,35 @@ export function createCritterGeometry(detail: Detail): THREE.InstancedBufferGeom
     geometry.setIndex(merged.index)
     for (const name in merged.attributes) geometry.setAttribute(name, merged.attributes[name])
     return geometry
+}
+
+/** The things that can be held, about one unit long and standing on the origin. */
+export function stone(): THREE.BufferGeometry {
+    const geometry = new THREE.IcosahedronGeometry(0.3, 0), position = geometry.getAttribute('position')
+    for (let v = 0; v < position.count; v++) {
+        const x = position.getX(v), y = position.getY(v), z = position.getZ(v)
+        // the same bump for every copy of a corner
+        const bump = 1 + 0.22 * Math.sin(x * 23 + y * 41 + z * 17)
+        position.setXYZ(v, x * bump * 1.15, y * bump * 0.8 + 0.2, z * bump)
+    }
+    geometry.computeVertexNormals()
+    return geometry
+}
+
+export function stick(sides = 5): THREE.BufferGeometry {
+    const trunk = new THREE.CylinderGeometry(0.03, 0.05, 1, sides, 1).translate(0, 0.5, 0)
+    const twig = new THREE.CylinderGeometry(0.015, 0.025, 0.28, 3, 1).translate(0, 0.14, 0).rotateZ(-0.8).translate(0.02, 0.6, 0)
+    return merge([trunk, twig])
+}
+
+export function bone(): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.055, 0.055, 0.7, 6, 1).translate(0, 0.45, 0)]
+    for (const y of [0.1, 0.82]) for (const x of [-0.065, 0.065]) parts.push(new THREE.IcosahedronGeometry(0.095, 1).translate(x, y, 0))
+    return merge(parts)
+}
+
+function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+    return mergeGeometries(parts.map((part) => part.index ? part.toNonIndexed() : part))
 }
 
 /** Rounded cone from the origin up to y = 1, one unit wide at the foot. */

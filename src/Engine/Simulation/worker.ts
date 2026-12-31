@@ -1,4 +1,5 @@
 import { PLANT_STRIDE } from './body.ts';
+import { ITEM_STRIDE } from './items.ts';
 import type { FromWorker, ToWorker } from './protocol.ts';
 import { Simulation, TICKS_PER_SECOND } from './simulation.ts';
 import { STRIDE, SnapshotWriter, describe, pick, successor, trace } from './snapshot.ts';
@@ -112,6 +113,13 @@ function loop(): void {
     }
     if (done - lastGround > GROUND_MS) {
         lastGround = done;
+        const { items } = s, lying = new Float32Array(items.count * ITEM_STRIDE);
+        for (let k = 0, o = 0; k < items.count; k++, o += ITEM_STRIDE) {
+            const id = items.ids[k];
+            lying[o] = items.x[id]; lying[o + 1] = items.y[id]; lying[o + 2] = items.z[id];
+            lying[o + 3] = items.kind[id] + id * 0.618034 % 1;
+        }
+        post({ type: 'items', items: lying, room: items.capacity }, [lying.buffer]);
         const { soil, patchOf } = s;
         // full at rich volcanic soil
         const ground = Uint8Array.from(patchOf, (patch) => Math.min(255, soil[patch] * 160));

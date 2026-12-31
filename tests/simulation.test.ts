@@ -4,6 +4,7 @@ import { PerspectiveCamera, Ray, Sphere, Vector3 } from 'three';
 import { BUDGETED, G, GENE_COUNT, PLANT_BUDGETED, ROOTED, SAFE_LAND, SAFE_SWIM, express, inherit } from '../src/Engine/Simulation/genes.ts';
 import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
+import { Item, bitOf } from '../src/Engine/Simulation/items.ts';
 import { Random } from '../src/Engine/Simulation/random.ts';
 import { PLANT_STRIDE } from '../src/Engine/Simulation/body.ts';
 import type { SimulationSettings } from '../src/Engine/Simulation/simulation.ts';
@@ -58,7 +59,7 @@ test('height lookup matches the grid vertices, and faces meet without cracks', (
 test('no gene is free: raising any body gene makes something better and something worse', () => {
     const good: TraitName[] = ['maxHp', 'maxEnergy', 'walkSpeed', 'swimSpeed', 'maxSlope', 'damage', 'armor', 'vision',
         'photoGain', 'plantGain', 'meatGain', 'lifespan', 'litter', 'birthSize', 'appetite', 'resistance',
-        'tall', 'drought', 'hardy', 'fruit', 'poison'];
+        'tall', 'drought', 'hardy', 'fruit', 'poison', 'grasp', 'wits'];
     const bad: TraitName[] = ['upkeep'];
     const others = ['size', 'diet', 'lifespan', 'fertility', 'immunity'] as const;
     const cases = [
@@ -521,10 +522,12 @@ test('plants stay where they are, live off light, water and soil, and spread', (
 
 test('grazing strips a grown plant but does not kill it, and it grows back', () => {
     const s = new Simulation(settings({ organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s);
-    s.release('plants', at, 0.5, 1);
-    const plant = s.alive[0], t = s.traits;
     // a harmless bush in a good spot
-    t.lifespan[plant] = 1e6; t.poison[plant] = t.armor[plant] = 0; t.tall[plant] = 0.05; t.litter[plant] = 0; t.fruit[plant] = 0;
+    const bush = genome({ roots: 0.8, photosynthesis: 0.8, lifespan: 0.6, height: 0.1, immunity: 0.3, diet: 0, swimming: 0, climbing: 0.05,
+        attack: 0, armor: 0, poison: 0, fruit: 0, speed: 0, vision: 0 });
+    s.release('design', at, 0.5, 1, 0, bush);
+    const plant = s.alive[0], t = s.traits;
+    t.lifespan[plant] = 1e6; t.tall[plant] = 0.05; t.litter[plant] = 0;
     s.release('plantEaters', at, 0.6, 12);
     for (const i of s.alive.subarray(1, s.population)) { s.energy[i] = t.maxEnergy[i] * 0.2; t.vision[i] = 1; }
     const uid = s.uid[plant];
@@ -577,15 +580,16 @@ test('animals carry the seeds of the fruit they eat', () => {
 });
 
 test('mushrooms live off the dead and starve without them', () => {
-    const left = (litter: number) => {
-        const s = new Simulation(settings({ organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s);
+    // all of one release are a family, and some families are weak
+    const left = (litter: number) => [3, 4, 5].reduce((sum, seed) => {
+        const s = new Simulation(settings({ seed, organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s);
         s.release('mushrooms', at, 1.5, 40);
         for (const i of s.alive.subarray(0, 40)) s.traits.lifespan[i] = 1e6;
         for (let tick = 0; tick < 2500; tick++) { s.litter.fill(litter); s.step(); }
-        return s.population;
-    };
+        return sum + s.population;
+    }, 0);
     const fed = left(0.5), starved = left(0);
-    assert.ok(fed >= 28 && starved < fed / 4, `${fed} with litter, ${starved} without`);
+    assert.ok(fed >= 100 && starved < fed / 4, `${fed} with litter, ${starved} without`);
 });
 
 test('plants go to the page in a snapshot of their own', () => {
@@ -597,4 +601,70 @@ test('plants go to the page in a snapshot of their own', () => {
     assert.equal(count, s.animals + s.corpses);
     assert.equal(stats.population + stats.plants, s.population);
     assert.ok(describe(s, uid)?.plant);
+});
+
+test('stones, sticks and bones lie on dry ground and never run over', () => {
+    const s = run(new Simulation(settings()), 3000), { items } = s;
+    const counts = [0, 0, 0, 0];
+    for (let k = 0; k < items.count; k++) {
+        const id = items.ids[k], x = items.x[id], y = items.y[id], z = items.z[id];
+        counts[items.kind[id]]++;
+        const h = s.terrain.heightAt(x, y, z);
+        assert.ok(h > -1e-3, 'on land');
+        assert.ok(Math.abs(Math.hypot(x, y, z) - s.terrain.radius - h) < 2e-2, 'on the ground');
+    }
+    assert.deepEqual(counts, [...items.counts], 'the counts are right');
+    assert.equal(new Set(items.ids.subarray(0, items.count)).size, items.count);
+    assert.ok(counts[0] === 0 && counts.slice(1).every((count) => count > 0 && count <= items.capacity / 3), `${counts}`);
+});
+
+test('a tool helps only those who hold it and know what it is for', () => {
+    const s = new Simulation(settings({ organisms: 0, plants: 0 })), at = lowland(s);
+    s.release('design', at, 0.5, 1, 0, genome({ hands: 0.9, swimming: 0, armor: 0 }));
+    s.release('design', at, 0.5, 1, 0, genome({ armor: 1, hands: 0, brain: 0 }));
+    s.release('design', at, 0.5, 1, 0, genome({ roots: 0.9, height: 1, size: 0.9, swimming: 0, climbing: 0, attack: 0, armor: 0, fruit: 0, poison: 0 }));
+    const [user, turtle, tree] = s.alive, inside = s as unknown as Record<'armorAgainst' | 'withinReach' | 'menace', (i: number, j?: number) => number>;
+    const cases = [
+        [Item.STONE, () => -inside.armorAgainst(user, turtle)],
+        [Item.STICK, () => inside.withinReach(user, tree)],
+        [Item.BONE, () => inside.menace(user)],
+    ] as const;
+    s.growth[tree] = 1;
+    for (const [kind, benefit] of cases) {
+        s.holding[user] = 0; s.knows[user] = 7;
+        const bare = benefit();
+        s.holding[user] = kind; s.knows[user] = 7 & ~bitOf(kind);
+        assert.equal(benefit(), bare, 'holding is not enough');
+        s.knows[user] = bitOf(kind);
+        assert.ok(benefit() > bare * (bare < 0 ? 0.9 : 1.1), `${kind}: ${bare} -> ${benefit()}`);
+    }
+});
+
+test('clever hands pick things up, tricks are learned by watching, and nobody is born with them', () => {
+    const learned = (shown: boolean, brain: number) => {
+        const s = new Simulation(settings({ organisms: 0, plants: 0, disease: 0, volcanoes: 0 })), at = lowland(s);
+        s.release('design', at, 0.4, 10, 0, genome({ hands: 0.9, brain, swimming: 0, armor: 0, diet: 0.1, fertility: 0 }));
+        assert.ok(s.knows.every((known) => known === 0));
+        const teacher = s.alive[0];
+        for (let tick = 0; tick < 150; tick++) {
+            if (shown) { s.holding[teacher] = Item.STICK; s.knows[teacher] = bitOf(Item.STICK); s.usedAt[teacher] = s.tick; }
+            s.step();
+        }
+        return s.lessons;
+    };
+    assert.equal(learned(false, 0.9), 0);
+    assert.equal(learned(true, 0), 0, 'no brain, no lesson');
+    assert.ok(learned(true, 0.9) > 0);
+
+    const s = new Simulation(settings({ organisms: 0, plants: 0 })), at = lowland(s);
+    s.release('design', at, 0.4, 5, 0, genome({ hands: 0.9, brain: 0.9, swimming: 0, armor: 0 }));
+    for (const i of s.alive.subarray(0, 5)) s.items.add(Item.BONE, s.x[i], s.y[i], s.z[i], 5000);
+    run(s, 60);
+    const holder = [...s.alive.subarray(0, s.population)].find((i) => s.holding[i] > 0);
+    assert.ok(holder !== undefined, 'somebody took one');
+    // and it falls when its owner dies
+    const kind = s.holding[holder], before = s.items.counts[kind];
+    s.hp[holder] = 0;
+    s.step();
+    assert.ok(s.items.counts[kind] >= before, 'left behind');
 });

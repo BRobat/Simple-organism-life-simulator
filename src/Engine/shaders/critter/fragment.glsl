@@ -45,12 +45,18 @@ void main() {
         color = vec3(0.72, 0.68, 0.58);
     } else if (part == 8) {
         color = vec3(0.07, 0.3, 0.04);
-    } else if (part == 3 || part == 5 || part == 7) {
+    } else if (part == 11) {
+        color = vec3(0.2, 0.2, 0.21);
+    } else if (part == 12) {
+        color = vec3(0.2, 0.11, 0.05);
+    } else if (part == 13) {
+        color = vec3(0.75, 0.7, 0.58);
+    } else if (part == 10 || part == 3 || part == 5 || part == 7) {
         color = mix(skin, dark, 0.4);
     }
 
     // the sick are pale, with purple spots
-    if (vSick > 0.5 && part != 2) {
+    if (vSick > 0.5 && part != 2 && part < 11) {
         color = mix(color, vec3(0.42, 0.45, 0.3), 0.55);
         vec3 spot = sin(vLocal * 7.0 + vPattern * 40.0);
         color = mix(color, vec3(0.28, 0.02, 0.22), step(0.32, spot.x * spot.y * spot.z));

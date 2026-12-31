@@ -9,6 +9,7 @@ export const GENES = [
     'diet', 'lifespan', 'fertility', 'immunity',
     'aggression', 'fear', 'social', 'waterAffinity',
     'roots', 'height', 'fruit', 'poison',
+    'hands', 'brain',
     'red', 'green', 'blue',
 ] as const;
 
@@ -18,8 +19,8 @@ export const G = Object.fromEntries(GENES.map((name, i) => [name, i])) as Record
 export const FIRST_MARKER = G.red;
 
 /** Genes that compete for the same tissue. Together they can use at most BODY_BUDGET. */
-export const BUDGETED: GeneName[] = ['speed', 'swimming', 'climbing', 'attack', 'armor', 'vision', 'photosynthesis'];
-export const BODY_BUDGET = 2.4;
+export const BUDGETED: GeneName[] = ['speed', 'swimming', 'climbing', 'attack', 'armor', 'vision', 'photosynthesis', 'hands', 'brain'];
+export const BODY_BUDGET = 2.5;
 
 /** With more roots than this a critter stays where it is: a plant, a mushroom, or something that waits for prey. */
 export const ROOTED = 0.5;
@@ -80,6 +81,11 @@ export interface Traits {
     fruit: number;
     /** 0 to 1: how badly it agrees with those who eat it. */
     poison: number;
+
+    /** 0 to 1: how well it can hold and handle things. At 0 it cannot at all. */
+    grasp: number;
+    /** 0 to 1: how quickly it finds out and learns what things are good for. */
+    wits: number;
 }
 
 export type TraitName = keyof Traits;
@@ -112,6 +118,8 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
     const fertility = g('fertility');
     const immunity = g('immunity');
     const roots = g('roots');
+    const hands = g('hands') * share;
+    const brain = g('brain') * share;
 
     const radius = 0.045 + 0.08 * size;
     const mass = (radius / 0.085) ** 2;
@@ -137,13 +145,16 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
         meatGain: diet ** 1.7 * (1 - 0.95 * leaves),
         pace,
         upkeep: mass ** HEAT_LOSS * pace * (0.4 + 0.45 * speed + 0.3 * swimming + 0.3 * climbing + 0.4 * attack
-            + 0.35 * shell + 0.2 * eyes + 0.2 * leaves + 0.35 * immunity),
+            + 0.35 * shell + 0.2 * eyes + 0.2 * leaves + 0.35 * immunity + 0.1 * hands + 0.25 * brain),
         resistance: immunity,
         appetite: mass ** 0.75 * pace,
         lifespan: 1800 + LONGEVITY * slow - 1000 * fertility,
         litter: 1 + Math.floor(fertility * 3.999),
         birthSize: 0.7 - 0.35 * fertility,
         rooted: 0, roots, tall: 0, drought: 0, hardy: 0, fruit: 0, poison: 0,
+        // paws and fins hold nothing
+        grasp: Math.max(0, Math.min(1, (hands - 0.08) / 0.4)) * (1 - 0.8 * swimming) * (1 - 0.3 * shell),
+        wits: brain,
     };
 }
 
@@ -192,6 +203,7 @@ function expressRooted(genes: ArrayLike<number>, offset: number): Traits {
         drought: shell,
         hardy: Math.min(1, grip * 1.3),
         fruit: fruit > 0.15 ? 26 * fruit * (0.4 + 0.6 * area) : 0,
+        grasp: 0, wits: 0,
     };
 }
 
@@ -201,6 +213,9 @@ export function randomGenes(random: Random, out: Float32Array, offset: number): 
     out[offset + G.diet] **= 2;
     // everyone starts out on their feet
     out[offset + G.roots] *= 0.35;
+    // clever hands are something to evolve
+    out[offset + G.hands] *= 0.4;
+    out[offset + G.brain] *= 0.4;
 }
 
 /** What can be released by hand: everyone different, a new family with a way of life, or relatives of a living critter. */
@@ -233,7 +248,7 @@ export function plantGenes(random: Random, out: Float32Array, offset: number, wa
     for (let g = 0; g < GENE_COUNT; g++) out[offset + g] = random.next();
     set('roots', 0.7, 1);
     // what nobody with roots needs, and what is rare
-    for (const name of ['speed', 'vision', 'aggression'] as const) set(name, 0, 0.12);
+    for (const name of ['speed', 'vision', 'aggression', 'hands', 'brain'] as const) set(name, 0, 0.12);
     for (const name of ['armor', 'attack', 'climbing', 'poison', 'fruit'] as const) out[offset + G[name]] **= 2;
     out[offset + G.height] **= 1.5;
     if (water) { set('swimming', 0.6, 0.9); set('climbing', 0, 0.1); } else set('swimming', 0, 0.12);
@@ -273,11 +288,12 @@ function transform(random: Random, genes: Float32Array, o: number, rooted: boole
     const between = (from: number, to: number) => from + (to - from) * random.next();
     if (rooted) {
         genes[o + G.roots] = between(0.6, 0.8);
-        for (const name of ['speed', 'vision', 'aggression'] as const) genes[o + G[name]] *= 0.15;
+        for (const name of ['speed', 'vision', 'aggression', 'hands', 'brain'] as const) genes[o + G[name]] *= 0.15;
         for (const name of ['height', 'fruit', 'poison', 'attack'] as const) genes[o + G[name]] **= 2;
     } else if (random.next() < STANDS_UP) {
         genes[o + G.roots] = between(0.1, 0.35);
         for (const name of ['speed', 'vision'] as const) genes[o + G[name]] = between(0.3, 0.7);
+        for (const name of ['hands', 'brain'] as const) genes[o + G[name]] = between(0, 0.3);
     } else {
         genes[o + G.roots] = between(ROOTED + 0.01, ROOTED + 0.1);
     }

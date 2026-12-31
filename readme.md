@@ -33,6 +33,7 @@ The page only draws the snapshots it receives.
 | `genes.ts` | the genes, their trade-offs (`express`) and inheritance |
 | `simulation.ts` | behaviour, interactions, plants, soil, energy, births and deaths. The balance constants are at the top |
 | `disasters.ts` | volcanoes and meteorites: they change the heightmap, burn and spread ash |
+| `items.ts` | stones, sticks and bones on the ground |
 | `grid.ts` | neighbour search |
 | `snapshot.ts` | packs the state for the GPU, picking, info about one critter |
 | `worker.ts`, `protocol.ts` | the loop, and the messages between worker and page |
@@ -64,6 +65,13 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - Some roots already help sun feeders that rest, which is how animals become plants. Few plants find the way back.
 - Plants live in strides of 16 ticks, which makes them about ten times cheaper than animals.
 
+### Tools
+
+- `hands` lets a critter hold one thing, `brain` lets it find out what the thing is for. Fins and armor make hands clumsy.
+- Stones lie in the mountains and at volcanoes, sticks fall from trees, bones are left by carcasses. They run out where they are used a lot, wear out and rot.
+- A stone takes away armor (animals and cacti), a stick reaches into trees, a bone hits harder.
+- What a critter knows is not inherited. It is found out by trying (`use`) or seen from a neighbour who is doing it (`think`).
+
 ### Trade-offs
 
 - `speed`, `swimming`, `climbing`, `attack`, `armor`, `vision` and `photosynthesis` share one body budget.
@@ -79,3 +87,5 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 
 The balance only shows over a long run. `npm run evolve` simulates a full hour (108,000 ticks) and prints who lives off
 what and where the genes go. `npm run evolve -- <seed> <ticks> <radius> <share of plants>` changes the run; 0 plants shows how the first ones evolve.
+
+Ideas for later are in [roadmap.md](roadmap.md).

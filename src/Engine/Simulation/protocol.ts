@@ -21,6 +21,8 @@ export type FromWorker =
     | { type: 'terrain'; terrain: TerrainData; bodies: number; plants: number }
     /** State of the ground per terrain cell. */
     | { type: 'ground'; soil: Uint8Array; moisture: Uint8Array; heat: Uint8Array }
+    /** Everything that lies on the ground, see items.ts. */
+    | { type: 'items'; items: Float32Array; room: number }
     | { type: 'plants'; buffer: ArrayBuffer; count: number }
     /** The ground has moved. */
     | { type: 'heights'; heights: Float32Array }

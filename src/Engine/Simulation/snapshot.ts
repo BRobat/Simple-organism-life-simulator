@@ -6,7 +6,7 @@ import type { Simulation } from './simulation.ts';
 import type { Vec3 } from './terrain.ts';
 
 /** Floats per rendered body. The layout matches the attributes in World/critters.ts. */
-export const STRIDE = 28;
+export const STRIDE = 32;
 
 /** Bits of the state float. */
 export const StateBit = { WATER: 1, CORPSE: 2, SELECTED: 4, ASLEEP: 8, SICK: 16, EFFECT: 32 } as const;
@@ -36,6 +36,13 @@ export interface Stats {
     grazers: number;
     meatEaters: number;
     swimming: number;
+    /** Animals that hold something, and how many know the use of a stone, a stick and a bone. */
+    holding: number;
+    knowing: [number, number, number];
+    discoveries: number;
+    lessons: number;
+    /** Stones, sticks and bones on the ground. */
+    lying: [number, number, number];
     sick: number;
     eruptions: number;
     /** Meteorites that have hit. */
@@ -57,6 +64,9 @@ export interface CritterInfo {
     plant?: PlantKind;
     /** Energy in ripe fruit. */
     ripe: number;
+    /** See Item, and one bit for each use it knows. */
+    holding: number;
+    knows: number;
 }
 
 export type PlantKind = 'mushroom' | 'trap' | 'seaweed' | 'tree' | 'cactus' | 'herb';
@@ -103,7 +113,8 @@ export class SnapshotWriter {
     write(out: Float32Array, selected: number): { count: number; stats: Stats } {
         const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
         const { previous, phase, seen } = this;
-        let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0;
+        let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0, holding = 0;
+        const knowing: Stats['knowing'] = [0, 0, 0];
         const plants = { tree: 0, cactus: 0, seaweed: 0, mushroom: 0, trap: 0, herb: 0 };
         let o = 0;
 
@@ -138,12 +149,16 @@ export class SnapshotWriter {
                 + (s.activity[i] === 0 ? StateBit.ASLEEP : 0) + (s.sick[i] > 0 ? StateBit.SICK : 0) + s.effect[i] * StateBit.EFFECT;
             writeBody(s, i, out, o + 16);
             out[o + 27] = s.activity[i];
+            out[o + 30] = s.holding[i];
+            out[o + 31] = s.tick - s.usedAt[i] < 12 ? 1 : 0;
 
             const sun = s.eaten[p], leaves = s.eaten[p + 1], meat = s.eaten[p + 2];
             if (sun > leaves && sun > meat) sunFeeders++;
             else if (leaves > meat) grazers++;
             else meatEaters++;
             swimming += s.inWater[i];
+            if (s.holding[i] > 0) holding++;
+            for (let kind = 0; kind < 3; kind++) knowing[kind] += s.knows[i] >> kind & 1;
             if (s.sick[i] > 0) sick++;
             o += STRIDE;
         }
@@ -163,6 +178,7 @@ export class SnapshotWriter {
             out.set(s.corpseBody.subarray(c * BODY_SHAPE, (c + 1) * BODY_SHAPE), o + 16);
             // how fresh it is, and how much of it still shows: the last bit sinks into the ground
             out[o + 25] = s.meat[c] / s.corpseMeat[c];
+            out[o + 30] = out[o + 31] = 0;
             out[o + 27] = Math.min(1, s.meat[c] / Math.min(6, s.corpseMeat[c] * 0.5));
         }
 
@@ -173,6 +189,7 @@ export class SnapshotWriter {
                 deaths: Object.fromEntries(CAUSES.map((name, c) => [name, s.deaths[c]])) as Stats['deaths'],
                 plantBirths: s.plantBirths, plantDeaths: s.plantDeaths, plantsEaten: s.plantsEaten, tookRoot: s.tookRoot, pulledUp: s.pulledUp,
                 trees: plants.tree, cacti: plants.cactus, seaweeds: plants.seaweed, mushrooms: plants.mushroom, traps: plants.trap,
+                holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: [s.items.counts[1], s.items.counts[2], s.items.counts[3]],
                 sunFeeders, grazers, meatEaters, swimming, sick, eruptions: s.disasters.eruptions, impacts: s.disasters.impacts,
             },
         };
@@ -190,6 +207,7 @@ export function describe(s: Simulation, uid: number): CritterInfo | undefined {
         energy: s.energy[i], hp: s.hp[i], age: s.age[i], growth: s.growth[i],
         generation: s.generation[i], activity: s.activity[i], sick: s.sick[i] > 0,
         plant: s.traits.rooted[i] ? plantKind(s, i) : undefined, ripe: s.ripe[i],
+        holding: s.holding[i], knows: s.knows[i],
     };
 }
 

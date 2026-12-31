@@ -175,6 +175,9 @@ byId('restartAction').addEventListener('click', () => {
 
 const ACTIVITIES = ['resting', 'wandering', 'grazing', 'hunting', 'eating meat', 'running away', 'fighting', 'growing', 'dormant']
 const PLANTS = { herb: 'herb or bush', tree: 'tree', cactus: 'cactus', seaweed: 'seaweed', mushroom: 'mushroom', trap: 'meat-eating plant' }
+const TOOLS_HELD = ['nothing', 'a stone', 'a stick', 'a bone']
+const TRICKS = ['cracking armor', 'reaching high', 'clubbing']
+const known = (knows) => TRICKS.filter((_, k) => knows >> k & 1).join(', ') || 'nothing yet'
 /** These do nothing until somebody takes root. */
 const PLANT_GENES = ['height', 'fruit', 'poison']
 const HIDDEN_GENES = ['red', 'green', 'blue']
@@ -236,6 +239,11 @@ const worldRows = () => {
         row('sick', stats.sick),
         row('born', stats.births),
         row('evolved from plants', stats.pulledUp),
+        title('Tools'),
+        row('holding something', stats.holding),
+        ...TRICKS.map((trick, k) => row(`know ${trick}`, stats.knowing[k])),
+        row('found out alone', stats.discoveries),
+        row('learned by watching', stats.lessons),
         title('Disasters'),
         row('eruptions', stats.eruptions),
         row('meteorites', stats.impacts),
@@ -253,6 +261,7 @@ const critterRows = (critter) => {
         row('energy', `${Math.round(critter.energy)} / ${Math.round(traits.maxEnergy)}`),
         row('age', `${Math.round(critter.age / traits.lifespan * 100)}%`),
         row('generation', critter.generation),
+        ...(traits.grasp > 0 ? [row('holds', TOOLS_HELD[critter.holding]), row('knows', known(critter.knows))] : []),
         ...(plant && traits.fruit > 0 ? [row('fruit', bar(critter.ripe / traits.fruit))] : []),
         title('Genes'),
         ...Object.entries(genes).filter(([gene]) => !HIDDEN_GENES.includes(gene) && (plant || !PLANT_GENES.includes(gene))).map(([gene, value]) => row(readable(gene), bar(value))),
@@ -336,7 +345,8 @@ const describeDesign = ({ traits, plant }) => {
         : !plant ? 'eats meat' : damage > 0 ? 'bites whoever comes close' : 'lives off the dead'
     const kind = plant ? PLANTS[plant] : 'animal'
     const place = swim < SAFE_SWIM ? 'drowns in deep water' : swim > SAFE_LAND ? 'dries out on land' : 'survives on land and in water'
-    return `${kind.charAt(0).toUpperCase()}${kind.slice(1)}: ${eats}, ${place}`
+    const hands = traits.grasp > 0.1 ? ', can hold tools' : ''
+    return `${kind.charAt(0).toUpperCase()}${kind.slice(1)}: ${eats}, ${place}${hands}`
 }
 const updateDesign = () => {
     preview.show(design)
