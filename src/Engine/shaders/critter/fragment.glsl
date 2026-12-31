@@ -48,7 +48,8 @@ void main() {
         vec3 spot = sin(vLocal * 7.0 + vPattern * 40.0);
         color = mix(color, vec3(0.28, 0.02, 0.22), step(0.32, spot.x * spot.y * spot.z));
     }
-    if (vCorpse > 0.5) color = mix(vec3(dot(color, vec3(0.33))), color, 0.3) * 0.5;
+    // the dead lose their color and end up as pale as bone
+    if (vCorpse > 0.5) color = mix(mix(vec3(dot(color, vec3(0.33))), color, 0.35), vec3(0.62, 0.57, 0.46), smoothstep(1.0, 1.6, vCorpse) * 0.85 + 0.1);
 
     vec3 normal = normalize(vNormal);
     vec3 view = normalize(cameraPosition - vWorld);
@@ -65,7 +66,7 @@ void main() {
         + 0.16 * max(0.0, dot(normal, view));
     vec3 lit = color * light;
     float rim = pow(1.0 - max(0.0, dot(normal, view)), 3.0);
-    lit += skin * rim * 0.25 * (0.3 + 0.7 * day) * (1.0 - vCorpse);
+    lit += skin * rim * 0.25 * (0.3 + 0.7 * day) * step(vCorpse, 0.5);
 
     // what just happened to it: attacked someone, got hurt, gave birth
     if (vEffect > 2.5) lit += vec3(0.02, 0.3, 0.06) * (0.4 + rim);

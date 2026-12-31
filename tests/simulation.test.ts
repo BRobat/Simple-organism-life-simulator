@@ -340,3 +340,24 @@ test('an empty planet stays empty until critters are released, who suit the plac
     assert.equal(s.release('mixed', sea, 2, 99999), 3000 - 35, 'up to the population limit');
     run(s, 300);
 });
+
+test('bodies fade away instead of vanishing, and everyone who dies leaves one', () => {
+    const s = new Simulation({ ...DEFAULT_SETTINGS, seed: 4, radius: 5, organisms: 300, maxPopulation: 1000 });
+    const writer = new SnapshotWriter(s), out = new Float32Array(s.capacity * 2 * STRIDE);
+    let living = new Set<number>(), shown = new Map<number, number>();
+    let faded = 0, eaten = 0;
+    for (let tick = 0; tick < 4000; tick++) {
+        s.step();
+        writer.write(out, 0);
+        const alive = new Set(Array.from(s.alive.subarray(0, s.population), (i) => s.uid[i]));
+        const bodies = new Map<number, number>();
+        for (let k = 0; k < s.corpses; k++) bodies.set(s.uid[s.dead[k]], out[(s.population + k) * STRIDE + 27]);
+        const died = [...living].filter((uid) => !alive.has(uid)).length;
+        const added = [...bodies.keys()].filter((uid) => !shown.has(uid)).length;
+        if (tick > 0) assert.ok(added >= died, `${died} died but ${added} bodies appeared`);
+        for (const [uid, left] of shown) if (!bodies.has(uid)) left < 0.2 ? faded++ : eaten++;
+        living = alive;
+        shown = bodies;
+    }
+    assert.ok(faded > 100 && eaten < faded * 0.05, `${faded} faded, ${eaten} vanished at once`);
+});

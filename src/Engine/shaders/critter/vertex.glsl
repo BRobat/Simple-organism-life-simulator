@@ -11,7 +11,7 @@ attribute vec4 aHeading;  // direction, hop phase
 attribute vec4 aColor;    // rgb, state bits
 attribute vec4 aTraits;   // swimming, armor, diet, photosynthesis
 attribute vec4 aBody;     // walking, climbing, attack, vision
-attribute vec4 aLook;     // growth, fullness, individual number 0 to 1, activity
+attribute vec4 aLook;     // growth, fullness, individual number 0 to 1, activity. Corpses: freshness and what still shows
 
 uniform float uBlend;     // 0 at the previous snapshot, 1 at the current one
 uniform float uTime;
@@ -25,7 +25,7 @@ varying vec4 vTraits;
 varying vec3 vGaze;       // eyes: where the pupil is
 varying float vLid;       // eyes: 0 open, 1 shut
 varying float vPart;
-varying float vCorpse;
+varying float vCorpse;   // 0 alive, 1 just died, 2 nothing but bones
 varying float vSelected;
 varying float vEffect;
 varying float vSick;
@@ -192,11 +192,13 @@ void main() {
     float stand = (legLength * (1.0 - crouch) + body.y * 0.35) * squash;
     float height = mix(stand + moving * hop * 0.85 * uHop, -0.12 + 0.06 * sin(uTime * 2.2 + own), water);
     if (corpse > 0.5) {
-        mat3 fall = turnZ(1.45);
+        // on its back, legs in the air, until it sinks into the ground
+        mat3 fall = turnZ(2.85);
         p = fall * p;
         n = fall * n;
-        p.y *= 0.75;
-        height = body.x * 0.6;
+        p.y *= 0.8;
+        height = body.y * 0.75 - 0.9 * (1.0 - aLook.w);
+        p *= 0.45 + 0.55 * aLook.w;
     }
     p.y += height;
     vec3 ground = mix(aPrevious.xyz, aCurrent.xyz, uBlend);
@@ -215,7 +217,7 @@ void main() {
     vColor = aColor.rgb;
     vTraits = aTraits;
     vPart = aPart;
-    vCorpse = corpse;
+    vCorpse = corpse * (2.0 - aLook.y);
     vSelected = bit(state, 4.0);
     vSick = bit(state, 16.0);
     vEffect = floor(state / 32.0);

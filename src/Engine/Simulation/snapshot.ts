@@ -117,7 +117,9 @@ export class SnapshotWriter {
             out[o + 12] = s.corpseColor[c * 3]; out[o + 13] = s.corpseColor[c * 3 + 1]; out[o + 14] = s.corpseColor[c * 3 + 2];
             out[o + 15] = StateBit.CORPSE;
             out.set(s.corpseBody.subarray(c * BODY_SHAPE, (c + 1) * BODY_SHAPE), o + 16);
-            out[o + 27] = 0;
+            // how fresh it is, and how much of it still shows: the last bit sinks into the ground
+            out[o + 25] = s.meat[c] / s.corpseMeat[c];
+            out[o + 27] = Math.min(1, s.meat[c] / Math.min(6, s.corpseMeat[c] * 0.5));
         }
 
         return {

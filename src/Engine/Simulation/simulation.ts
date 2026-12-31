@@ -146,6 +146,8 @@ export class Simulation {
 
     // corpses, indexed by id - capacity
     readonly meat: Float32Array;
+    /** Meat it had at first. */
+    readonly corpseMeat: Float32Array;
     readonly corpseRadius: Float32Array;
     readonly corpseColor: Float32Array;
     /** What it looked like when it died, see body.ts. */
@@ -196,7 +198,7 @@ export class Simulation {
         this.target = new Int32Array(n).fill(-1);
         this.targetUid = new Int32Array(n);
         this.mate = new Int32Array(n).fill(-1);
-        this.meat = f(); this.corpseRadius = f(); this.corpseColor = f(n * 3); this.corpseBody = f(n * BODY_SHAPE);
+        this.meat = f(); this.corpseMeat = f(); this.corpseRadius = f(); this.corpseColor = f(n * 3); this.corpseBody = f(n * BODY_SHAPE);
         this.freeCritters = Int32Array.from({ length: n }, (_, i) => n - 1 - i);
         this.freeCorpses = Int32Array.from({ length: n }, (_, i) => 2 * n - 1 - i);
 
@@ -860,6 +862,7 @@ export class Simulation {
             this.x[id] = this.x[i]; this.y[id] = this.y[i]; this.z[id] = this.z[i];
             const body = this.growth[i] * this.growth[i];
             this.meat[c] = this.traits.mass[i] * body * MEAT_PER_MASS + this.energy[i] * 0.5;
+            this.corpseMeat[c] = this.meat[c];
             this.corpseRadius[c] = this.traits.radius[i] * this.growth[i];
             for (let m = 0; m < 3; m++) this.corpseColor[c * 3 + m] = this.genes[i * GENE_COUNT + FIRST_MARKER + m];
             writeBody(this, i, this.corpseBody, c * BODY_SHAPE);
