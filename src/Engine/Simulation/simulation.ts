@@ -929,7 +929,7 @@ export class Simulation {
             const use = kind === Item.STICK ? plants : kind === Item.STONE ? 0.5 * plants + 0.7 * meat : meat + 0.3 * brave;
             worth[kind] = use * (this.knows[i] & bitOf(kind) ? 1 : 0.6 * curious);
         }
-        const { structures: s } = this, home = this.homeOf(i), builds = this.habit(i, 'building'), fire = this.knows[i] & Skill.FIRE ? this.habit(i, 'fire') : 0;
+        const { structures: s } = this, home = this.keepHome(i), builds = this.habit(i, 'building'), fire = this.knows[i] & Skill.FIRE ? this.habit(i, 'fire') : 0;
         worth[Item.COAL] = home >= 0 && s.fuel[home] < MAX_FUEL - COAL_FUEL ? 1.5 * fire : 0;
         // at first only because it glitters
         worth[Item.ORE] = home >= 0 && s.fuel[home] >= SMELT_FUEL ? Math.max(0.6 * curious, this.habit(i, 'mining')) : 0;
@@ -948,12 +948,15 @@ export class Simulation {
         return bend(this.genes[i * GENE_COUNT + gene], this.memes[i * MEME_COUNT + M[meme]], reason(this.traits.wits[i]));
     }
 
-    /** The hut it lives in, as long as that stands and belongs to its people, or -1. */
+    /** The hut it lives in, as long as that stands and belongs to its people, or -1. Changes nothing, so it is safe for whoever watches. */
     homeOf(i: number): number {
         const home = this.home[i], { structures: s } = this;
-        if (home < 0) return -1;
-        if (s.uid[home] !== this.homeUid[i] || !samePeople(s.sign[home], this.memes[i * MEME_COUNT + M.sign])) return this.home[i] = -1;
-        return home;
+        return home >= 0 && s.uid[home] === this.homeUid[i] && samePeople(s.sign[home], this.memes[i * MEME_COUNT + M.sign]) ? home : -1;
+    }
+
+    /** The same, but who has lost its hut forgets it for good. */
+    private keepHome(i: number): number {
+        return this.home[i] = this.homeOf(i);
     }
 
     private settleIn(i: number, home: number): void {
@@ -965,7 +968,7 @@ export class Simulation {
     private homeLife(i: number, hunger: number, dark: boolean): number {
         const { structures: s, random, energy, traits: t } = this, px = this.x[i], py = this.y[i], pz = this.z[i];
         const sign = this.memes[i * MEME_COUNT + M.sign], builds = this.habit(i, 'building'), kind = this.holding[i];
-        let home = this.homeOf(i);
+        let home = this.keepHome(i);
         if (home < 0) {
             if (random.next() < 0.15) {
                 home = s.nearest(px, py, pz, HOME_RANGE, sign, this.tick - ABANDONED);
@@ -1103,7 +1106,7 @@ export class Simulation {
             if (this.height[i] >= 0 || h < -0.25 || h > 0.2) return;
             target = -0.3;
         } else {
-            const home = this.homeOf(i);
+            const home = this.keepHome(i);
             if (home < 0 || h < -0.4 || (s.x[home] - x) ** 2 + (s.y[home] - y) ** 2 + (s.z[home] - z) ** 2 > 1.1) return;
             target = Math.max(0.06, s.height[home]);
         }
@@ -1443,8 +1446,8 @@ export class Simulation {
                 activity = Activity.REST;
                 throttle = 0;
             }
-            else if (home < 0 && (calm || activity === Activity.GRAZE) && hunger < 0.5 && this.homeOf(i) >= 0) {
-                const goal = this.digOre(i, this.homeOf(i));
+            else if (home < 0 && (calm || activity === Activity.GRAZE) && hunger < 0.5 && this.keepHome(i) >= 0) {
+                const goal = this.digOre(i, this.keepHome(i));
                 if (goal >= 0) {
                     const o = this.patchCell[goal] * 3, d = terrain.cellDirections;
                     const dx = d[o] * r - px, dy = d[o + 1] * r - py, dz = d[o + 2] * r - pz, distance = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-4;

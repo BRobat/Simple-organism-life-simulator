@@ -97,6 +97,15 @@ test('on a water world only swimmers are left, on a dry world only walkers', () 
     assert.ok(wet.deaths[3] > 0, 'someone drowned');
 });
 
+test('looking at a critter does not change it', () => {
+    const s = run(new Simulation(settings()), 50), i = s.alive.find((c) => !s.traits.rooted[c])!;
+    // a hut that is no longer there: only the critter itself may give it up
+    s.home[i] = 0;
+    s.homeUid[i] = 12345;
+    assert.equal(describe(s, s.uid[i])!.home, undefined);
+    assert.equal(s.home[i], 0);
+});
+
 test('the same seed replays the same world', () => {
     const a = run(new Simulation(settings()), 400), b = run(new Simulation(settings()), 400);
     assert.equal(a.population, b.population);
