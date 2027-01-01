@@ -22,7 +22,8 @@ export function writeBody(s: Bodies, i: number, out: Float32Array, o: number): v
     out[o + 6] = share(traits.damage[i], 0, 18);
     out[o + 7] = share(traits.vision[i], 0.4, 1.1);
     out[o + 8] = s.growth[i];
-    out[o + 9] = share(s.energy[i], 0, traits.maxEnergy[i]);
+    // how round it is: full reserves show more on those who are built to have large ones
+    out[o + 9] = Math.min(1, share(s.energy[i], 0, traits.maxEnergy[i]) * (0.6 + 0.8 * s.genes[i * GENE_COUNT + G.fat]));
     // a number of its own, for the pattern of its skin
     out[o + 10] = s.uid[i] * 0.618034 % 1;
     // 11 is for the snapshot: what it is doing

@@ -61,6 +61,8 @@ There is no grass: plants are critters. One whose `roots` gene is above `ROOTED`
 only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 
 - Plants need light, rain (`terrain.moisture`) and nutrients (`soil`). Taller neighbours take the light, and seeds need a gap to sprout in.
+- The sun gives every area only so much (`SUN_POWER`, and the `sunlight` setting: "sun power" in the page). All leaves there share it, taller ones get more, and the same light feeds sun animals. Nothing keeps anybody apart: where there are too many, they do not get enough (`shareSun`).
+- Energy is not made on the way. A plant is worth to its eater what it cost to grow (`richness`), so a small one is a small meal, and a carcass holds the body and all the reserves that were in it.
 - Everything dead, and droppings, become `litter`, which rots into `soil`. Mushrooms live off litter and speed that up.
 - Grazers strip grown plants down to a stump that grows back. Sprouts are eaten whole. Height, thorns and poison protect; climbers and big animals reach further, `immunity` helps against poison.
 - Animals that eat fruit drop the seeds somewhere else.
@@ -147,6 +149,8 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 - `size` wins fights and light, but needs more food. Tiny bodies lose heat, so they get less out of what they eat.
 - `lifespan` slows everything down: eating, moving, growing, the next brood. `fertility` gives more but smaller offspring and a shorter life.
 - `immunity` protects from disease but has to be fed all the time.
+- `fat` is how much somebody can store. It helps through lean times, but makes animals slower, costs plants some light, and has to be filled before there is anything left for offspring.
+- `thrift` burns less, but eats, moves and catches light with less force. Both are for everybody, whatever it lives off.
 - Living close together is safer from hunters, and is how diseases spread. They pass between relatives four times as easily as between strangers.
 - Everything built costs upkeep.
 

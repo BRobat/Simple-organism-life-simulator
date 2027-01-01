@@ -126,6 +126,7 @@ const SETTINGS = [
     { key: 'mountains', label: 'mountains', min: 0, max: 2, step: 0.1 },
     { key: 'gravity', label: 'gravity factor', min: 0.3, max: 2, step: 0.1 },
     { key: 'disease', label: 'disease', min: 0, max: 5, step: 0.5 },
+    { key: 'sunlight', label: 'sun power', min: 0.25, max: 3, step: 0.25 },
     { key: 'volcanoes', label: 'volcanoes', min: 0, max: 5, step: 0.5 },
 ]
 

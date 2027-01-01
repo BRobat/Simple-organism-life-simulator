@@ -10,6 +10,7 @@ export const GENES = [
     'aggression', 'fear', 'social', 'waterAffinity',
     'roots', 'height', 'fruit', 'poison',
     'hands', 'upright', 'brain',
+    'fat', 'thrift',
     'red', 'green', 'blue',
 ] as const;
 
@@ -125,11 +126,15 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
     const brain = g('brain') * share;
     // two legs free the other two, and give a better view. They are slower, less sure of foot and show the belly
     const upright = g('upright') * (1 - 0.8 * swimming);
+    // reserves last through lean times, but have to be filled first and weigh on the legs. Water carries them
+    const fat = g('fat');
+    // a body that burns little needs little, and does everything with less force
+    const thrift = g('thrift');
 
     const radius = 0.045 + 0.08 * size;
     const mass = (radius / 0.085) ** 2;
     const pace = 1.35 - 0.7 * slow;
-    const vigor = 1.2 - SLUGGISH * slow;
+    const vigor = (1.2 - SLUGGISH * slow) * (1.06 - 0.12 * g('thrift'));
     const swim = swimming * (1 - 0.4 * climbing) * (1 - 0.35 * shell);
     const grip = climbing * (1 - 0.75 * swimming) * (1 - 0.4 * size);
 
@@ -137,8 +142,8 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
         radius,
         mass,
         maxHp: (25 + 75 * size) * (1 + 0.3 * shell),
-        maxEnergy: 15 + 55 * mass,
-        walkSpeed: (0.011 + 0.034 * speed) * (1 - 0.6 * swimming) * (1 - 0.35 * shell) * (1 - 0.25 * size) * (1 - 0.45 * leaves) * (1 - 1.8 * roots) * (1 - 0.2 * upright) * vigor,
+        maxEnergy: (15 + 55 * mass) * (0.4 + 1.2 * fat),
+        walkSpeed: (0.011 + 0.034 * speed) * (1 - 0.6 * swimming) * (1 - 0.35 * shell) * (1 - 0.25 * size) * (1 - 0.45 * leaves) * (1 - 1.8 * roots) * (1 - 0.2 * upright) * (1.12 - 0.24 * fat) * vigor,
         swimSpeed: (0.004 + 0.042 * swim) * (0.65 + 0.5 * speed) * (1 - 0.3 * leaves) * (1 - 1.8 * roots) * vigor,
         swim,
         maxSlope: 0.3 + 1.7 * grip * (1 - 0.25 * upright),
@@ -150,11 +155,10 @@ export function express(genes: ArrayLike<number>, offset = 0): Traits {
         plantGain: (1 - diet) ** 1.5 * (1 - 0.5 * attack) * (1 - 0.7 * leaves),
         meatGain: diet ** 1.5 * (1 - 0.95 * leaves),
         pace,
-        // and they can wait for the next meal
-        upkeep: (1 - 0.15 * diet ** 2) * mass ** HEAT_LOSS * pace * (0.4 + 0.45 * speed + 0.3 * swimming + 0.3 * climbing + 0.4 * attack
+        upkeep: (1.25 - 0.5 * thrift) * mass ** HEAT_LOSS * pace * (0.4 + 0.45 * speed + 0.3 * swimming + 0.3 * climbing + 0.4 * attack
             + 0.35 * shell + 0.2 * eyes + 0.2 * leaves + 0.35 * immunity + 0.1 * hands + 0.25 * brain),
         resistance: immunity,
-        appetite: mass ** 0.75 * pace,
+        appetite: mass ** 0.75 * pace * (1.2 - 0.4 * thrift),
         lifespan: 1800 + LONGEVITY * slow - 1000 * fertility,
         litter: 1 + Math.floor(fertility * 3.999),
         birthSize: 0.7 - 0.35 * fertility,
@@ -176,7 +180,7 @@ function expressRooted(genes: ArrayLike<number>, offset: number): Traits {
     for (const name of PLANT_BUDGETED) spent += g(name);
     const share = Math.min(1, PLANT_BUDGET / spent);
 
-    const size = g('size'), diet = g('diet'), slow = g('lifespan'), fertility = g('fertility');
+    const size = g('size'), diet = g('diet'), slow = g('lifespan'), fertility = g('fertility'), fat = g('fat'), thrift = g('thrift');
     const wood = g('height') * share, leaves = g('photosynthesis') * share, shell = g('armor') * share;
     const attack = g('attack') * share, grip = g('climbing') * share, swim = g('swimming') * share;
     const fruit = g('fruit') * share, poison = g('poison') * share, idle = (g('speed') + g('vision')) * share;
@@ -193,17 +197,19 @@ function expressRooted(genes: ArrayLike<number>, offset: number): Traits {
     return {
         radius, mass, pace, swim, tall, poison,
         maxHp: (12 + 26 * mass) * (1 + 0.3 * shell),
-        maxEnergy: 12 + 30 * mass,
+        // what it keeps in its roots does not go into leaves
+        maxEnergy: (12 + 30 * mass) * (0.4 + 1.2 * fat),
         walkSpeed: 0, swimSpeed: 0, maxSlope: 0,
         damage: attack > 0.25 ? 2 + 26 * attack : 0,
         armor: 0.85 * shell,
         vision: 0,
-        photoGain: fed * leaves * (1 - 0.35 * shell) * (1 - 0.35 * attack) * (1 - 0.6 * diet),
+        photoGain: fed * leaves * (1.05 - 0.1 * fat) * (1.15 - 0.3 * thrift) * (1 - 0.35 * shell) * (1 - 0.35 * attack) * (1 - 0.6 * diet),
         plantGain: 0,
         meatGain: fed * diet ** 1.7 * (1 - 0.9 * leaves),
-        upkeep: pace * (area * (0.12 + 0.18 * leaves + 0.2 * shell + 0.25 * grip + 0.3 * swim + 0.45 * attack + 0.3 * poison + 0.35 * idle
+        // as with animals: for what it is, a small body costs more to run
+        upkeep: (1.25 - 0.5 * thrift) * pace * (area ** (1 - HEAT_LOSS) * (0.12 + 0.18 * leaves + 0.2 * shell + 0.25 * grip + 0.3 * swim + 0.45 * attack + 0.3 * poison + 0.35 * idle
             + 0.1 * g('immunity')) + 0.5 * tall * wood),
-        appetite: area ** 0.75 * pace,
+        appetite: area ** 0.75 * pace * (1.2 - 0.4 * thrift),
         resistance: g('immunity'),
         lifespan: (2600 + 1.6 * LONGEVITY * slow - 1000 * fertility) * (1 + 2.2 * wood),
         litter: 1 + Math.floor(fertility * 4.999),

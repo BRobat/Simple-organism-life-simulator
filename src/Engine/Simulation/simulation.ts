@@ -30,20 +30,23 @@ export interface SimulationSettings extends TerrainSettings {
     disease: number;
     /** How often volcanoes erupt. 0 turns them off. */
     volcanoes: number;
+    /** Sunlight per area. All life feeds on it in the end, so it decides how crowded the planet gets. */
+    sunlight: number;
 }
 
 export const DEFAULT_SETTINGS: SimulationSettings = {
     seed: 1,
     organisms: 3000,
-    plants: 9000,
+    plants: 18000,
     maxPopulation: 15000,
-    maxPlants: 20000,
-    radius: 16,
+    maxPlants: 30000,
+    radius: 24,
     water: 0.5,
     mountains: 1,
     gravity: 1,
     disease: 1,
     volcanoes: 1,
+    sunlight: 1,
 };
 
 export const TICKS_PER_SECOND = 30;
@@ -69,6 +72,10 @@ const SOIL_CELLS = 4;
 const UPKEEP = 0.045;
 const MOVE_COST = 0.03;
 const PHOTO_INCOME = 1.3;
+const SUN_POWER = 6;          // energy that the noon sun gives a unit of area per tick, for all leaves there together
+const SUN_PATCHES = 2;         // patches of soil along each side of the areas it is shared in
+const UNDERGROWTH = 0.15;      // how high leaves on the ground count as
+const SUN_INTERVAL = 64;       // ticks between two counts of the leaves
 const SHADE = 120;             // how much crowding cuts sunlight
 const SHADE_RANGE = 0.6;
 const GRAZE_RATE = 0.9;
@@ -82,21 +89,22 @@ const FEED_RATE = 2.2;
 const MEAT_PER_MASS = 60;
 
 // Plants, per tick unless noted
-const LEAF_INCOME = 2.4;
-const ROT_INCOME = 0.22;       // what mushrooms get out of damp litter
-const PLANT_UPKEEP = 0.05;
-const DORMANT = 0.25;          // share of the upkeep that is left at night
+const LEAF_INCOME = 8;
+const ROT_INCOME = 0.75;       // what mushrooms get out of damp litter
+const PLANT_UPKEEP = 0.33;
+const DORMANT = 0.08;          // share of the upkeep that is left at night
+const NIGHT_RESERVE = 0.3;    // share of its reserves that a plant does not spend on new leaves
 const ROT_YIELD = 0.6;         // there is less in it than in fresh meat
 const CROWDING = 3;            // how much taller neighbours cut the light
 const MUSHROOM_ROOM = 0.18;   // the same for mushrooms
 const ELBOW_ROOM = 0.185;     // no seed sprouts closer than this to another plant, and further from wide ones
-const GROWTH_COST = 16;        // energy for each unit of mass
+const GROWTH_COST = 50;        // energy for each unit of mass
 const RIPENING = 0.0012;       // share of the full fruit
 const SEED_LIFE = 700;         // ticks an animal carries a seed for, at most
 
 // Soil. Plants draw on it, and weathering rock and litter put it back. Litter is everything that was alive:
 // carcasses, droppings and dead plants. It rots by itself, and faster with mushrooms.
-const SOIL_ENERGY = 800;       // energy that plants can make out of a unit of area of rich soil
+const SOIL_ENERGY = 2400;       // energy that plants can make out of a unit of area of rich soil
 const WEATHERING = 0.001;
 const ROT = 0.0012;            // share of the litter that turns into soil
 const DROPPINGS = 0.6;        // share of what is eaten
@@ -455,6 +463,12 @@ export class Simulation {
 
     /** Nutrients per patch of soil, 1 is rich, and the patch every terrain cell belongs to. */
     readonly soil: Float32Array;
+    /** Light that the leaves in each stretch of ground could use since the last count, times their height, and the share of it they get for each unit of height. */
+    private readonly leaves: Float32Array;
+    /** Which of these areas a patch of soil belongs to, and how large they are. */
+    private readonly sunOf: Int32Array;
+    private readonly sunArea: Float32Array;
+    readonly sunShare: Float32Array;
     /** Dead matter on each patch, in the same unit. */
     readonly litter: Float32Array;
     readonly patchOf: Int32Array;
@@ -540,6 +554,16 @@ export class Simulation {
         this.coal = f(patches); this.ore = f(patches);
         this.water = f(patches);
         this.layVeins();
+        // a tree needs more ground than one patch, so the sun is shared over a few of them
+        const wide = Math.ceil(side / SUN_PATCHES);
+        this.sunOf = Int32Array.from({ length: patches }, (_, p) => {
+            const a = p % side, b = Math.floor(p / side) % side, face = Math.floor(p / side ** 2);
+            return (face * wide + Math.floor(b / SUN_PATCHES)) * wide + Math.floor(a / SUN_PATCHES);
+        });
+        this.leaves = new Float32Array(6 * wide * wide);
+        this.sunShare = new Float32Array(6 * wide * wide).fill(1);
+        this.sunArea = new Float32Array(6 * wide * wide);
+        for (const field of this.sunOf) this.sunArea[field] += 4 * Math.PI * settings.radius ** 2 / patches;
         this.patchArea = 4 * Math.PI * settings.radius ** 2 / patches;
         this.filth = new Float32Array(patches);
         this.patchEnergy = SOIL_ENERGY * this.patchArea;
@@ -961,7 +985,15 @@ export class Simulation {
     }
 
     /** Lava cools and soil goes back to what the rock below gives. */
+    /** The sun gives all ground the same. Where there are more leaves than that feeds, each gets its share, and the tall ones a bigger one. */
+    private shareSun(): void {
+        const { leaves, sunShare, sunArea } = this, power = SUN_POWER * this.settings.sunlight * SUN_INTERVAL;
+        for (let p = 0; p < leaves.length; p++) sunShare[p] = power * sunArea[p] / (leaves[p] + 1e-6);
+        leaves.fill(0);
+    }
+
     private weather(): void {
+        if (this.tick % SUN_INTERVAL === 0) this.shareSun();
         const { heat, enriched } = this.disasters, { soil } = this, slice = this.tick % SOIL_SLICES;
         for (let c = slice; c < heat.length; c += SOIL_SLICES) {
             if (heat[c] > 0) heat[c] = heat[c] < 0.01 ? 0 : heat[c] * COOLING ** SOIL_SLICES;
@@ -2126,6 +2158,11 @@ export class Simulation {
         return best;
     }
 
+    /** Energy in each bit of a plant: what it cost to grow, no more and no less. */
+    private richness(j: number): number {
+        return GROWTH_COST * this.traits.mass[j] / this.traits.maxHp[j];
+    }
+
     /** How much of a plant can still be eaten, 0 to 1. */
     private foliage(j: number): number {
         const t = this.traits, growth = this.growth[j], full = t.maxHp[j] * growth * growth;
@@ -2170,6 +2207,7 @@ export class Simulation {
         const appetite = t.appetite[i] * growth[i];
         this.rested[i] = Math.max(this.shelter[i], this.rested[i] * TIRES);
         const rested = this.rested[i];
+        if (t.photoGain[i] > 0.02) this.leaves[this.sunOf[this.patchOf[this.cell[i]]]] += PHOTO_INCOME * t.photoGain[i] * appetite * UNDERGROWTH;
         const cloak = this.wears[i] === Item.CLOAK && this.inWater[i] === 0 ? 1 - CLOAK_WARMS * (0.4 + 0.6 * this.terrain.cold[this.cell[i]]) : 1;
         let e = energy[i] - UPKEEP * cloak * t.upkeep[i] * body / (1 + FRESH * rested) * (this.activity[i] === Activity.REST ? 0.5 / (1 + this.shelter[i]) : 1);
 
@@ -2179,7 +2217,7 @@ export class Simulation {
                 const r = this.terrain.radius;
                 // the first roots already pay off for those who rest in the sun
                 const settled = this.activity[i] === Activity.REST ? 1 + 1.2 * t.roots[i] : 1;
-                const sun = PHOTO_INCOME * settled * t.photoGain[i] * appetite * this.light(this.x[i], this.z[i], r) * this.sky(i) / (1 + SHADE * this.shade[i]);
+                const sun = PHOTO_INCOME * settled * t.photoGain[i] * appetite * this.light(this.x[i], this.z[i], r) * this.sky(i) * Math.min(1, this.sunShare[this.sunOf[this.patchOf[this.cell[i]]]] * UNDERGROWTH) / (1 + SHADE * this.shade[i]);
                 this.eaten[i * 3] += sun;
                 e += sun;
             }
@@ -2341,9 +2379,11 @@ export class Simulation {
         }
         const armor = this.armorAgainst(i, j);
         const left = this.foliage(j), full = t.maxHp[j] * this.growth[j] ** 2;
-        const bite = Math.min(this.growth[j] < SPROUT ? hp[j] : left * full,
+        // there is as much to eat in it as it took to grow, so a small plant is a small meal
+        const rich = this.richness(j);
+        const bite = Math.min((this.growth[j] < SPROUT ? hp[j] : left * full) * rich,
             GRAZE_RATE * appetite * this.withinReach(i, j) * (1 - armor) * left / (left + 0.12));
-        hp[j] -= bite;
+        hp[j] -= bite / rich;
         // thorns prick and poison hurts, unless the body has learned to deal with it
         const harm = t.poison[j] * (1 - 0.8 * t.resistance[i]);
         this.hp[i] -= bite * (0.6 * harm + 0.1 * armor);
@@ -2368,16 +2408,25 @@ export class Simulation {
 
         const body = growth[i] * growth[i];
         const sun = this.light(this.x[i], this.z[i], terrain.radius);
-        let e = energy[i] - PLANT_UPKEEP * t.upkeep[i] * body * (sun > 0 || t.photoGain[i] < 0.1 ? 1 : DORMANT) * dt;
+        // work is what costs: leaves in the light, and threads that have found something
+        const rot = this.litter[patch] / (this.litter[patch] + 0.05);
+        const work = Math.max(sun > 0 ? Math.min(1, t.photoGain[i] * 10) : 0, t.meatGain[i] > 0.05 ? rot : 0);
+        // leaves that are gone catch no light and need no water either
+        const leafy = 0.25 + 0.75 * this.foliage(i);
+        let e = energy[i] - PLANT_UPKEEP * t.upkeep[i] * body * leafy * (DORMANT + (1 - DORMANT) * work) * dt;
         if ((this.uid[i] + this.tick) % (PLANT_INTERVAL * SHADE_INTERVAL) === 0) this.lookAround(i);
 
         // cold and drought stop growth, unless the body is made for them
         const warmth = 1 - terrain.cold[cell] * (1 - 0.95 * t.hardy[i]);
+        const leaf = LEAF_INCOME * t.photoGain[i] * (t.radius[i] / 0.085) ** 2 * body * dt;
+        // the higher the leaves, the more of the light is theirs
+        const reach = UNDERGROWTH + t.tall[i] * growth[i], field = this.sunOf[patch];
+        this.leaves[field] += leaf * reach;
         if (sun > 0 && e < maxEnergy) {
             const water = h < 0 ? Math.exp(Math.min(0, h + t.tall[i] * growth[i]) / 0.6) : Math.min(1, this.moistureAt(cell) + 0.1 + 0.9 * t.drought[i]);
             const soil = this.soil[patch], food = soil / (soil + 0.4 - 0.25 * t.roots[i]);
-            const income = LEAF_INCOME * t.photoGain[i] * (t.radius[i] / 0.085) ** 2 * body * sun * this.sky(i) * water * warmth * food * (0.25 + 0.75 * this.foliage(i))
-                / (1 + CROWDING * this.shade[i]) * dt;
+            const income = leaf * Math.min(1, this.sunShare[field] * reach) * sun * this.sky(i) * water * warmth * food * leafy
+                / (1 + CROWDING * this.shade[i]);
             this.soil[patch] = Math.max(0, soil - income / this.patchEnergy);
             this.eaten[i * 3] += income;
             e += income;
@@ -2387,7 +2436,7 @@ export class Simulation {
             // threads in the ground also find what has already rotted
             const litter = this.litter[patch], damp = h < 0 ? 0.5 : 0.1 + 0.9 * this.moistureAt(cell);
             const rotten = Math.min(litter * 0.2 * this.patchEnergy,
-                ROT_INCOME * t.appetite[i] * body * litter / (litter + 0.15) * damp * warmth / (1 + CROWDING * this.shade[i]) * dt);
+                ROT_INCOME * t.appetite[i] * body * rot * damp * warmth / (1 + CROWDING * this.shade[i]) * dt);
             this.litter[patch] -= rotten / this.patchEnergy;
             // whatever the threads cannot use is soil now
             this.soil[patch] = Math.min(2, this.soil[patch] + rotten * (1 - ROT_YIELD * t.meatGain[i]) / this.patchEnergy);
@@ -2402,10 +2451,11 @@ export class Simulation {
             return (hp[i] -= 0.12 * dt) <= 0 ? Cause.HUNGER : -1;
         }
         const pace = t.pace[i], full = t.maxHp[i] * body;
-        if (hp[i] < full && e > maxEnergy * 0.1) {
-            const healed = Math.min(full - hp[i], REGROWTH * full * pace * dt, e * 0.4);
+        if (hp[i] < full && e > maxEnergy * NIGHT_RESERVE) {
+            const rich = this.richness(i);
+            const healed = Math.min(full - hp[i], REGROWTH * full * pace * dt, (e - maxEnergy * NIGHT_RESERVE) * 0.4 / rich);
             hp[i] += healed;
-            e -= healed * 0.5;
+            e -= healed * rich;
         }
         if (growth[i] < 1) {
             const grown = Math.min(1 - growth[i], 0.0022 * pace * dt / (1 + t.mass[i] * 0.35), Math.max(0, e - maxEnergy * 0.08) * 0.5 / (GROWTH_COST * t.mass[i] * growth[i] * 2));
@@ -2606,7 +2656,9 @@ export class Simulation {
             // a seed in the wrong element is lost, and so is one that lands on somebody else
             if (plant && (this.terrain.heightAt(x, y, z) < 0 !== this.height[i] < 0 || !this.roomAt(x, y, z, elbow))) continue;
             this.spawn(child, x, y, z, t.birthSize[i], 0);
-            this.energy[child] = Math.min(share, this.traits.maxEnergy[child]);
+            // the first leaves of a seedling come out of what its parent gave it
+            const sprout = rooted ? GROWTH_COST * this.traits.mass[child] * this.traits.birthSize[child] ** 2 : 0;
+            this.energy[child] = Math.max(0, Math.min(share - sprout, this.traits.maxEnergy[child]));
             this.generation[child] = this.generation[i] + 1;
             if (!plant && !rooted) this.settleIn(child, this.homeOf(i));
             if (rooted) this.plantBirths++;
@@ -2626,7 +2678,7 @@ export class Simulation {
             this.plants--;
             this.plantDeaths++;
             if (cause === Cause.KILLED) this.plantsEaten++;
-            this.litterAt(this.cell[i], this.energy[i] * 0.5 + Math.max(0, this.hp[i]) * 0.6 + this.ripe[i]);
+            this.litterAt(this.cell[i], this.energy[i] * 0.5 + Math.max(0, this.hp[i]) * this.richness(i) + this.ripe[i]);
         } else {
             this.deaths[cause]++;
             this.leaveBody(i);
@@ -2648,7 +2700,7 @@ export class Simulation {
             this.x[id] = this.x[i]; this.y[id] = this.y[i]; this.z[id] = this.z[i];
             this.cell[id] = this.cell[i];
             const body = this.growth[i] * this.growth[i];
-            this.meat[c] = this.traits.mass[i] * body * MEAT_PER_MASS + this.energy[i] * 0.5;
+            this.meat[c] = this.traits.mass[i] * body * MEAT_PER_MASS + this.energy[i];
             this.corpseMeat[c] = this.meat[c];
             this.corpseRadius[c] = this.traits.radius[i] * this.growth[i];
             for (let m = 0; m < 3; m++) this.corpseColor[c * 3 + m] = this.genes[i * GENE_COUNT + FIRST_MARKER + m];

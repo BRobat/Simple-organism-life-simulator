@@ -26,6 +26,7 @@ The aim is a full civilization that grows by itself: nobody scripts it, it can f
    And tools that do what their materials allow, joined out of two things
 8. Crafts and trade: baskets, cloaks, bronze, practice and masters, prices, bargains between neighbouring houses
    And dens for everybody: nests and holes. Houses take foresight, and pay back more
+   And a bigger planet where the sun only feeds so many, with energy that adds up from leaf to hunter
 
 ## Next
 
@@ -39,5 +40,5 @@ The aim is a full civilization that grows by itself: nobody scripts it, it can f
 
 - **History.** A timeline of what happened: first fire, first copper, villages founded and lost, wars. Needed from step 10 at the latest.
 - **Saved planets and saved designs.** Now both are gone when the page reloads.
-- **Meat eaters.** Jaws and a frugal body keep them going in most places. They should stay a danger that villages have to deal with.
+- **Meat eaters.** They live off what plant eaters leave, so there are few, and on some planets none. Nothing in the rules favours them; fat and thrift are genes they can evolve. They should stay a danger that villages have to deal with.
 - **Balance over hours.** So far only tested for about half an hour at a time.

@@ -4,7 +4,7 @@ import { M } from '../src/Engine/Simulation/culture.ts';
 import { DEFAULT_SETTINGS, Simulation, TICKS_PER_SECOND } from '../src/Engine/Simulation/simulation.ts';
 import { STRIDE, SnapshotWriter } from '../src/Engine/Simulation/snapshot.ts';
 
-const [seed = 5, ticks = 108000, radius = 16, plants = 1] = process.argv.slice(2).map(Number);
+const [seed = 5, ticks = 108000, radius = DEFAULT_SETTINGS.radius, plants = 1] = process.argv.slice(2).map(Number);
 const area = (radius / DEFAULT_SETTINGS.radius) ** 2, of = (count: number) => Math.round(count * area);
 const s = new Simulation({
     ...DEFAULT_SETTINGS, seed, radius, organisms: of(DEFAULT_SETTINGS.organisms), plants: of(DEFAULT_SETTINGS.plants * plants),
