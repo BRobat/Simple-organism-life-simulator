@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { HOUSES, Machine, MAX_POTS, MAX_STONE, MAX_WOOD, STRUCTURE_STRIDE } from '../Simulation/structures.ts'
+import { DENS, HOUSES, Machine, MAX_POTS, MAX_STONE, MAX_WOOD, STRUCTURE_STRIDE } from '../Simulation/structures.ts'
 import type { House } from '../Simulation/structures.ts'
 import { pot, stick, stone } from './critter-geometry.ts'
 
@@ -8,7 +8,7 @@ const POLES = MAX_WOOD
 /** Clouds of smoke above each engine. */
 const PUFFS = 6
 /** Radius of the ring of stones. */
-const RING: Record<House, number> = { tent: 0.27, fort: 0.36, longhouse: 0.42, granary: 0.27, earthHouse: 0.32 }
+const RING: Record<House, number> = { tent: 0.27, fort: 0.36, longhouse: 0.42, granary: 0.27, earthHouse: 0.32, nest: 0.2, burrow: 0.2 }
 
 /** Place, lean, turn and length of the poles, in the order they are put up. */
 type Pole = [x: number, y: number, z: number, lean: number, turn: number, length: number]
@@ -25,6 +25,8 @@ const FRAMES: Record<House, Pole[]> = {
     granary: [[-0.12, 0, -0.12, 0, 0, 0.5], [0.12, 0, 0.12, 0, 1, 0.5], [0.12, 0, -0.12, 0, 2, 0.5], [-0.12, 0, 0.12, 0, 3, 0.5], [-0.03, 0, 0.27, -0.6, 0, 0.6], [0.03, 0, 0.27, -0.6, 0, 0.6]],
     // the frame of the door, and a few that hold up the earth
     earthHouse: [[-0.07, 0, 0.23, 0, 0, 0.45], [0.07, 0, 0.23, 0, 0, 0.45], ...around(0.18, -0.7, 0.72).slice(0, 4)],
+    nest: [],
+    burrow: [],
 }
 
 /** The huts critters build: poles leaning together with leaves over them, a ring of stones, the food in store, a hearth and machines. */
@@ -157,12 +159,12 @@ export default class Huts {
             turn.setFromUnitVectors(y, up).multiply(spin.setFromAxisAngle(y, own * Math.PI * 2))
             base.compose(place, turn, size.setScalar(1))
 
-            for (let k = 0; k < Math.min(POLES, Math.ceil(wood)); k++) {
+            for (let k = 0; k < Math.min(FRAMES[house].length, Math.ceil(wood)); k++) {
                 const [px, py, pz, lean, angle, length] = FRAMES[house][k]
                 put(this.poles, poles++, offset.set(px, py, pz), euler.set(lean, angle, 0, 'YXZ'), length)
             }
             // the roof goes on when there is something to put it on
-            const roof = Math.max(0, Math.min(1, (wood - 2) / 2))
+            const roof = kind >= DENS ? 1 : Math.max(0, Math.min(1, (wood - 2) / 2))
             if (roof > 0) put(this.covers[kind], covers[kind]++, offset.set(0, 0, 0), euler.set(0, 0, 0), roof)
             for (let k = 0; k < rocks; k++) {
                 const angle = (k + 0.5) / MAX_STONE * Math.PI * 2
@@ -247,6 +249,21 @@ function cover(house: House): THREE.BufferGeometry {
         paint(new THREE.CylinderGeometry(0.17, 0.14, 0.16, 8).translate(0, 0.25, 0), '#c2a468'),
         paint(new THREE.ConeGeometry(0.23, 0.16, 8).translate(0, 0.41, 0), straw),
         paint(new THREE.PlaneGeometry(0.07, 0.09).translate(0, 0.25, 0.165), dark),
+    ])
+    if (house === 'nest') {
+        // a ring of twigs laid any way, around something soft
+        const parts = [paint(new THREE.CircleGeometry(0.13, 10).rotateX(-Math.PI / 2).translate(0, 0.02, 0), '#b59a5a')];
+        for (let k = 0; k < 22; k++) {
+            const angle = k / 22 * Math.PI * 2, high = 0.02 + 0.022 * (k % 3)
+            parts.push(paint(new THREE.CylinderGeometry(0.009, 0.012, 0.17, 4).rotateZ(Math.PI / 2 + 0.25 * Math.sin(k * 2.4)).translate(0, high, 0.145 + 0.012 * (k % 2)).rotateY(angle), k % 4 ? '#7a5733' : '#9c7a48'))
+        }
+        return mergeGeometries(parts)
+    }
+    if (house === 'burrow') return mergeGeometries([
+        // the earth that came out of it, and the way in
+        paint(new THREE.SphereGeometry(0.2, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.5, 0.9), '#6e4f31'),
+        paint(new THREE.SphereGeometry(0.1, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.3, 0.3, 0.9).translate(0.07, 0, 0.2), '#80603d'),
+        paint(new THREE.CircleGeometry(0.075, 10).scale(1, 0.85, 1).rotateX(-0.55).translate(0, 0.062, 0.158), '#120c07'),
     ])
     return mergeGeometries([
         paint(new THREE.SphereGeometry(0.27, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.75, 1), '#5f7a3a'),

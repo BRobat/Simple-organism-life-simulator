@@ -127,7 +127,7 @@ export interface CritterInfo {
     holding: number;
     knows: number;
     /** The hut it lives in: sticks, stones and energy in the store. */
-    home?: { house: House; wood: number; stone: number; store: number; fuel: number; burning: boolean; machine: number; runs: boolean };
+    home?: { house: House; den: boolean; work: number; wood: number; stone: number; store: number; fuel: number; burning: boolean; machine: number; runs: boolean };
     /** By MEMES, -1 for those it has not got. */
     memes: number[];
 }
@@ -281,7 +281,7 @@ export class SnapshotWriter {
                 trees: plants.tree, cacti: plants.cactus, seaweeds: plants.seaweed, mushrooms: plants.mushroom, traps: plants.trap,
                 peoples, customs: customs.map((sum, m) => carriers[m] ? sum / carriers[m] : 0), carriers,
                 filth: filth / Math.max(1, s.animals), wars: s.feuds.wars(peoples), fallen: s.fallen, raids: s.raids, razed: s.razed,
-                huts: s.structures.count, houses, atHome, inStore, earth: s.earth,
+                huts: s.structures.count - s.structures.dens(), houses, atHome, inStore, earth: s.earth,
                 ideas: s.ideas, copied: s.copied, gifts: s.gifts, planted: s.planted, joined: s.joined, joinedHeld, flaked: s.flaked, potted: s.potted, studied: s.studied, woven: s.woven, alloyed: s.alloyed, trades: s.trades, worn, experts, fields: s.fields, milked: s.milked,
                 holding, knowing, discoveries: s.discoveries, lessons: s.lessons, lying: Array.from(s.items.counts.subarray(1)),
                 fires, fuel, burntDown: s.burntDown, mills: machines[1], engines: machines[2], smog: s.smog, mined: s.mined, smelted: s.smelted, copper,
@@ -304,7 +304,7 @@ export function describe(s: Simulation, uid: number): CritterInfo | undefined {
         plant: s.traits.rooted[i] ? plantKind(s, i) : undefined, ripe: s.ripe[i],
         holding: s.holding[i], knows: s.knows[i], wears: s.wears[i],
         practice: Array.from(s.practice.subarray(i * CRAFT_COUNT, (i + 1) * CRAFT_COUNT)),
-        home: s.homeOf(i) >= 0 ? { house: HOUSES[s.structures.kind[s.home[i]]], wood: s.structures.wood[s.home[i]], stone: s.structures.stone[s.home[i]], store: s.structures.store[s.home[i]], fuel: s.structures.fuel[s.home[i]], burning: s.structures.burning(s.home[i], s.tick), machine: s.structures.machine[s.home[i]], runs: s.structures.runs(s.home[i], s.tick) } : undefined,
+        home: s.homeOf(i) >= 0 ? { house: HOUSES[s.structures.kind[s.home[i]]], den: s.structures.isDen(s.home[i]), work: s.structures.work[s.home[i]], wood: s.structures.wood[s.home[i]], stone: s.structures.stone[s.home[i]], store: s.structures.store[s.home[i]], fuel: s.structures.fuel[s.home[i]], burning: s.structures.burning(s.home[i], s.tick), machine: s.structures.machine[s.home[i]], runs: s.structures.runs(s.home[i], s.tick) } : undefined,
         memes: Array.from(s.memes.subarray(i * MEME_COUNT, (i + 1) * MEME_COUNT)),
     };
 }

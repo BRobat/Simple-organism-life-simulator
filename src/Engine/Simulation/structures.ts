@@ -19,8 +19,13 @@ const EMBERS = 90;
 /** And a machine. */
 const UNTENDED = 900;
 
-/** What a people builds depends on what it believes in, and every kind of house is good at something else. */
-export const HOUSES = ['tent', 'fort', 'longhouse', 'granary', 'earthHouse'] as const;
+/**
+ * What a people builds depends on what it believes in, and every kind of house is good at something else.
+ * The last ones are dens, which take neither a people nor a plan: nests made with hands, and holes dug with claws.
+ */
+export const HOUSES = ['tent', 'fort', 'longhouse', 'granary', 'earthHouse', 'nest', 'burrow'] as const;
+/** The first kind that is a den. */
+export const DENS = 5;
 export type House = typeof HOUSES[number];
 
 interface Qualities {
@@ -43,6 +48,8 @@ export const QUALITIES: Record<House, Qualities> = {
     longhouse: { ...PLAIN, comfort: 1.3, inside: 0.55 },
     granary: { ...PLAIN, comfort: 0.6, room: 3, rot: 0.25 },
     earthHouse: { ...PLAIN, lasts: 2.5, burns: false },
+    nest: { ...PLAIN, comfort: 0.3, inside: 0.25, room: 0.01 },
+    burrow: { ...PLAIN, comfort: 0.35, inside: 0.25, room: 0.01, walls: 0.5, burns: false },
 };
 
 /** The house that suits somebody with these memes, which start at `o`. Those who hold nothing dear live in tents. */
@@ -69,6 +76,8 @@ export class Structures {
     readonly height: Float32Array;
     readonly wood: Float32Array;
     readonly stone: Float32Array;
+    /** How well it is built, 0 to 1: the foresight of those who did it, on average. */
+    readonly work: Float32Array;
     /** Energy in the store. */
     readonly store: Float32Array;
     readonly sign: Float32Array;
@@ -99,6 +108,7 @@ export class Structures {
         this.wood = f(); this.stone = f(); this.store = f(); this.sign = f(); this.fuel = f();
         this.litAt = new Int32Array(capacity);
         this.traces = new Uint16Array(capacity);
+        this.work = new Float32Array(capacity);
         this.pots = new Uint8Array(capacity);
         this.shelf = new Uint8Array(capacity * 16);
         this.machine = new Uint8Array(capacity);
@@ -117,6 +127,7 @@ export class Structures {
         this.x[id] = x; this.y[id] = y; this.z[id] = z;
         this.height[id] = height;
         this.wood[id] = 1;
+        this.work[id] = 0;
         this.stone[id] = this.store[id] = this.fuel[id] = 0;
         this.litAt[id] = -EMBERS;
         this.traces[id] = this.pots[id] = 0;
@@ -172,12 +183,35 @@ export class Structures {
 
     /** How far it is finished, 0 to 1. */
     finished(id: number): number {
+        if (this.isDen(id)) return 1;
         return Math.min(1, this.wood[id] / (MAX_WOOD - 2));
+    }
+
+    isDen(id: number): boolean {
+        return this.kind[id] >= DENS;
+    }
+
+    /** How many of them are dens. */
+    dens(): number {
+        let n = 0;
+        for (let k = 0; k < this.count; k++) if (this.isDen(this.ids[k])) n++;
+        return n;
     }
 
     /** How well it shelters, about 0 to 1. */
     comfort(id: number): number {
-        return this.finished(id) * this.qualities(id).comfort;
+        return this.finished(id) * this.qualities(id).comfort * (0.5 + 1.5 * this.work[id]);
+    }
+
+    /** How much longer it stands than one built without much thought. */
+    sturdy(id: number): number {
+        return this.qualities(id).lasts * (0.7 + 1.3 * this.work[id]);
+    }
+
+    /** One more stick or stone, put there by somebody with this much foresight. */
+    add(id: number, stone: boolean, foresight: number): void {
+        (stone ? this.stone : this.wood)[id]++;
+        this.work[id] += (foresight - this.work[id]) / Math.max(1, this.wood[id] + this.stone[id]);
     }
 
     /** How well it protects from enemies, 0 to 1. */
@@ -204,7 +238,7 @@ export class Structures {
     }
 
     /** The nearest hut within reach: of anybody, or only of the people with this sign or left empty before a tick. -1 if there is none. */
-    /** Every house within reach, into `out`. Returns how many. */
+    /** Every house within reach that is no den, into `out`. Returns how many. */
     around(x: number, y: number, z: number, reach: number, out: Int32Array): number {
         const { grid } = this;
         let n = 0;
@@ -214,14 +248,14 @@ export class Structures {
                 const row = (cz * grid.dim + cy) * grid.dim, end = grid.start[row + x1 + 1];
                 for (let s = grid.start[row + x0]; s < end && n < out.length; s++) {
                     const id = grid.items[s];
-                    if (this.uid[id] !== 0 && (this.x[id] - x) ** 2 + (this.y[id] - y) ** 2 + (this.z[id] - z) ** 2 < reach * reach) out[n++] = id;
+                    if (this.uid[id] !== 0 && !this.isDen(id) && (this.x[id] - x) ** 2 + (this.y[id] - y) ** 2 + (this.z[id] - z) ** 2 < reach * reach) out[n++] = id;
                 }
             }
         }
         return n;
     }
 
-    nearest(x: number, y: number, z: number, reach: number, sign?: number, before = 0): number {
+    nearest(x: number, y: number, z: number, reach: number, sign?: number, before = 0, dens?: boolean): number {
         const { grid } = this;
         let found = -1, least = reach * reach;
         const x0 = grid.coordinate(x - reach), x1 = grid.coordinate(x + reach);
@@ -230,7 +264,7 @@ export class Structures {
                 const row = (cz * grid.dim + cy) * grid.dim, end = grid.start[row + x1 + 1];
                 for (let s = grid.start[row + x0]; s < end; s++) {
                     const id = grid.items[s];
-                    if (this.uid[id] === 0 || (sign !== undefined && this.usedAt[id] >= before && !samePeople(sign, this.sign[id]))) continue;
+                    if (this.uid[id] === 0 || (dens !== undefined && this.isDen(id) !== dens) || (sign !== undefined && this.usedAt[id] >= before && !samePeople(sign, this.sign[id]))) continue;
                     const d = (this.x[id] - x) ** 2 + (this.y[id] - y) ** 2 + (this.z[id] - z) ** 2;
                     if (d < least) { least = d; found = id; }
                 }

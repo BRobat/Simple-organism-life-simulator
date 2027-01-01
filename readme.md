@@ -96,6 +96,9 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 
 ### Building
 
+- Anybody can have a den, whatever its brain: a nest of a stick or some fibre for those with hands, a hole for those with claws. It is a place to sleep and to raise young, which stay in until they get hungry. Empty ones are used again. Whoever can plan makes a house of its den.
+- A house takes more brain than other habits, because it has to be planned (`foresight`). The cleverer those who add to it, the better it is built (`Structures.work`), and that decides how comfortable it is and how long it stands.
+- Who slept well is `rested` for a while, needs less, heals faster, and has young that grow faster and start with more. Good houses also keep the dirt out. Who lives in one comes to like building.
 - `building` makes critters with hands carry sticks and stones home. The first stick starts a hut, six finish it, and stones around it protect those inside. Huts wear out, burn, and drown when the ground sinks.
 - A hut belongs to the people of whoever started it. They sleep there at night, heal faster and are harder to kill. `storing` puts spare energy in, and the hungry take it out.
 - The kind of house follows from the strongest memes of whoever starts it (`houseFor`): tent, fort (protects without stones, small store), longhouse (more room and comfort), granary (large store that keeps) or earth house (lasts, does not burn).

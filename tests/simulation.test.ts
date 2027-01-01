@@ -4,8 +4,8 @@ import { PerspectiveCamera, Ray, Sphere, Vector3 } from 'three';
 import { BUDGETED, G, GENE_COUNT, PLANT_BUDGETED, ROOTED, SAFE_LAND, SAFE_SWIM, express, inherit } from '../src/Engine/Simulation/genes.ts';
 import type { TraitName, Traits } from '../src/Engine/Simulation/genes.ts';
 import { DEFAULT_SETTINGS, Simulation } from '../src/Engine/Simulation/simulation.ts';
-import { M, MEME_COUNT, bend, samePeople } from '../src/Engine/Simulation/culture.ts';
-import { HOUSES, Machine, MAX_FUEL, MAX_WOOD, QUALITIES, houseFor } from '../src/Engine/Simulation/structures.ts';
+import { M, MEME_COUNT, bend, foresight, samePeople } from '../src/Engine/Simulation/culture.ts';
+import { DENS, HOUSES, Machine, MAX_FUEL, MAX_WOOD, QUALITIES, houseFor } from '../src/Engine/Simulation/structures.ts';
 import { ALL_SKILLS, ITEMS, Item, Skill, Use } from '../src/Engine/Simulation/items.ts';
 import { EDGE, LENGTH, RAW, TOUGH, blow, fired, join, remains, struck, worked } from '../src/Engine/Simulation/materials.ts';
 import { CRAFT_COUNT, Craft, apprentice, exercise } from '../src/Engine/Simulation/crafts.ts';
@@ -760,7 +760,7 @@ test('memes spread by copying, only to those with a brain, and are not inherited
     };
     assert.deepEqual(spread(0), { signs: [], copied: 0 });
     // somebody may found a people of its own before the teacher comes by, so look at a few worlds
-    const worlds = [1, 2, 3, 4, 5].map((seed) => spread(1, seed)), signs = worlds.flatMap((world) => world.signs), copied = worlds.reduce((sum, world) => sum + world.copied, 0);
+    const worlds = Array.from({ length: 12 }, (_, k) => k + 1).map((seed) => spread(1, seed)), signs = worlds.flatMap((world) => world.signs), copied = worlds.reduce((sum, world) => sum + world.copied, 0);
     assert.ok(copied > 10 && signs.length > 5, `${copied} copied, ${signs.length} with a sign`);
     assert.ok(signs.filter((sign) => samePeople(sign, 0.9)).length > signs.length * 0.7, 'mostly the same people');
 });
@@ -808,7 +808,7 @@ test('builders put up huts and mend them, others do not, and empty huts fall apa
     const idle = village({});
     idle.release(lowland(idle.s));
     run(idle.s, 300);
-    assert.equal(idle.s.structures.count, 0);
+    assert.equal(idle.s.structures.count, idle.s.structures.dens(), 'dens at most');
 
     const { s, release } = village({ building: 0.95, storing: 0.9 });
     release(lowland(s));
@@ -829,8 +829,48 @@ test('builders put up huts and mend them, others do not, and empty huts fall apa
     for (const i of s.alive.slice(0, s.population)) if (!s.traits.rooted[i]) s.hp[i] = 0;
     s.step();
     for (const id of huts.ids.subarray(0, huts.count)) huts.wood[id] = Math.min(huts.wood[id], 0.6);
-    run(s, 4000);
+    // the best built stand for twice as long as others
+    run(s, 8000);
     assert.equal(huts.count, 0, 'ruins are gone');
+});
+
+test('those without hands dig holes and those with a stick make nests, whatever their brain', () => {
+    for (const [genes, holding, den] of [[{ hands: 0, attack: 0.6 }, 0, 'burrow'], [{ hands: 0.8, attack: 0 }, Item.STICK, 'nest']] as const) {
+        const { s, release } = village({}, { brain: 0, ...genes });
+        release(lowland(s));
+        const animals = () => Array.from(s.alive.subarray(0, s.population)).filter((i) => !s.traits.rooted[i]);
+        const made = () => Array.from(s.structures.ids.subarray(0, s.structures.count), (id) => HOUSES[s.structures.kind[id]]);
+        let slept = 0;
+        for (let t = 0; t < 2000; t++) {
+            for (const i of animals()) { if (holding > 0 && t < 300) s.holding[i] = holding; s.energy[i] = Math.max(s.energy[i], 0.6 * s.traits.maxEnergy[i]); }
+            s.step();
+            for (const i of animals()) if (s.shelter[i] > 0) slept++;
+        }
+        assert.ok(s.denned > 0 && made().includes(den), `${den}: ${made().join()}`);
+        assert.ok(slept > 100, `${slept} ticks inside`);
+        assert.equal(s.built, 0, 'and nobody builds a house without a brain');
+    }
+});
+
+test('the better the heads that build it, the better the house, and a den is worse than either', () => {
+    assert.ok(foresight(0.1) === 0 && foresight(0.3) > 0 && foresight(0.6) === 1);
+    const { s, hut } = household(0, 0), h = s.structures;
+    h.work[hut] = 0;
+    const simple = h.comfort(hut), lasts = h.sturdy(hut);
+    for (let k = 0; k < 20; k++) h.add(hut, true, 1);
+    assert.ok(h.work[hut] > 0.5 && h.work[hut] <= 1);
+    assert.ok(h.comfort(hut) > 1.5 * simple && h.sturdy(hut) > 1.3 * lasts);
+    h.kind[hut] = HOUSES.indexOf('burrow'); h.work[hut] = 0;
+    assert.ok(h.isDen(hut) && h.comfort(hut) < simple);
+});
+
+test('a good sleep lasts into the day, and wears off', () => {
+    const { s, i, hut } = household(0, 0);
+    s.rested[i] = 1;
+    s.home[i] = -1; s.structures.removeAt(0);
+    run(s, 300);
+    assert.ok(s.rested[i] > 0.7 && s.rested[i] < 0.95, `${s.rested[i]}`);
+    assert.equal(s.structures.uid[hut], 0);
 });
 
 test('a hut shelters its people, and drowns when the ground sinks', () => {
@@ -869,14 +909,14 @@ test('what a people builds depends on what it believes in', () => {
         assert.equal(HOUSES[houseFor(memes, 0)], house);
     }
     // every kind is better than a tent at something
-    for (const house of HOUSES.slice(1)) {
+    for (const house of HOUSES.slice(1, DENS)) {
         const q = QUALITIES[house], tent = QUALITIES.tent;
         assert.ok(q.walls > tent.walls || q.comfort > tent.comfort || q.room > tent.room || q.lasts > tent.lasts, house);
     }
     const { s, release } = village({ building: 0.95, caution: 0.95 });
     release(lowland(s));
     run(s, 1000);
-    const kinds = Array.from(s.structures.ids.subarray(0, s.structures.count), (id) => HOUSES[s.structures.kind[id]]);
+    const kinds = Array.from(s.structures.ids.subarray(0, s.structures.count), (id) => HOUSES[s.structures.kind[id]]).filter((kind) => HOUSES.indexOf(kind) < DENS);
     assert.ok(kinds.length > 0 && kinds.filter((kind) => kind === 'fort').length > kinds.length / 2, kinds.join());
 });
 

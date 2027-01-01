@@ -185,7 +185,7 @@ const TRICKS = ['cutting and cracking', 'reaching high', 'hitting', 'making fire
 const EXPERTS = ['miners', 'smiths and potters', 'weavers and toolmakers', 'traders', 'fighters']
 const known = (knows) => TRICKS.filter((_, k) => knows >> k & 1).join(', ') || 'nothing yet'
 const MACHINES = [, 'windmill', 'steam engine']
-const HOUSE_NAMES = { tent: 'tents', fort: 'forts', longhouse: 'longhouses', granary: 'granaries', earthHouse: 'earth houses' }
+const HOUSE_NAMES = { tent: 'tents', fort: 'forts', longhouse: 'longhouses', granary: 'granaries', earthHouse: 'earth houses', nest: 'nests', burrow: 'holes' }
 /** A people is named after the colour of its sign. */
 const peopleName = (hue) => {
     const k = Math.floor(hue * PEOPLES) % PEOPLES, name = generateName((k * 0.618) % 1, (k * 0.381) % 1, (k * 0.271) % 1)
@@ -325,11 +325,14 @@ const critterRows = (critter) => {
         ...(critter.home ? [
             title('Home'),
             row('kind', readable(critter.home.house)),
+            ...(critter.home.den ? [] : [
+            row('well built', bar(critter.home.work)),
             row('sticks', Math.ceil(critter.home.wood)),
             row('stones', Math.round(critter.home.stone)),
             row('food', Math.round(critter.home.store)),
             ...(critter.home.machine ? [row(MACHINES[critter.home.machine], critter.home.runs ? 'running' : 'stands still')] : []),
             row('fire', `${critter.home.burning ? 'burning' : 'out'}, ${Math.round(critter.home.fuel)} fuel`),
+            ]),
         ] : []),
         ...(critter.memes[M.sign] >= 0 ? [
             title('Culture'),

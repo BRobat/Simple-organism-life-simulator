@@ -1,7 +1,7 @@
 import { BODY_SHAPE, writeBody } from './body.ts';
 import { FIRST_MARKER, G, GENE_COUNT, ROOTED, SAFE_LAND, SAFE_SWIM, express, founderGenes, inherit, plantGenes, randomGenes } from './genes.ts';
 import type { TraitName, Traits } from './genes.ts';
-import { M, MEME_COUNT, bend, copyMeme, inventMeme, reason, samePeople } from './culture.ts';
+import { M, MEME_COUNT, bend, copyMeme, foresight, inventMeme, reason, samePeople } from './culture.ts';
 import { Feuds, WAR } from './war.ts';
 import type { MemeName } from './culture.ts';
 import { Grid } from './grid.ts';
@@ -9,7 +9,7 @@ import { ALL_SKILLS, Item, Items, SKILLS, Skill, Use } from './items.ts';
 import { ALL_KINDS, BURNS, EDGE, KINDS, LENGTH, RAW, TOUGH, blow, fired, haftOf, headOf, isJoined, isMetal, join, remains, struck, worked } from './materials.ts';
 import { CRAFT_COUNT, Craft, apprentice, exercise } from './crafts.ts';
 import { FOOD, SHELF, offer, price, put, space } from './trade.ts';
-import { MAX_FUEL, MAX_POTS, MAX_STONE, MAX_WOOD, Machine, Structures, houseFor } from './structures.ts';
+import { HOUSES, MAX_FUEL, MAX_POTS, MAX_STONE, MAX_WOOD, Machine, Structures, houseFor } from './structures.ts';
 import { Noise } from './noise.ts';
 import { Random } from './random.ts';
 import { Terrain } from './terrain.ts';
@@ -172,6 +172,16 @@ const EDIT_INTERVAL = 64;
 const STICK_FUEL = 6;
 const COAL_FUEL = 30;
 const BURN = 0.008;            // per tick
+const DEN_CHANCE = 0.03;       // chance per look around to settle down in a den
+const DEN_SPACING = 0.4;
+const DEN_COST = 0.05;         // share of its energy
+const LEAVES_HOME = 0.0007;    // chance per look around
+const CONVINCES = 0.03;        // chance per look around in a good house to start to like building
+const TIRES = 0.9993;          // share of a good rest that is left after a tick: half of it lasts for half a minute
+const FRESH = 0.25;            // how much less the well rested need
+const NURSERY = 1;             // and how much faster their young grow, without eating more
+const CLEAN = 0.6;             // share of the squalor it keeps out
+const HEIRLOOM = 0.7;          // how much more energy the newborn start with
 const WARMTH = 0.6;            // that much more shelter
 const COOKING = 0.5;           // extra energy out of a meal, paid by the fire
 const SMOKE = 0.3;             // how fast food rots over a fire, relative to usual
@@ -371,6 +381,8 @@ export class Simulation {
     readonly home: Int32Array;
     private readonly homeUid: Int32Array;
     readonly shelter: Float32Array;
+    /** How well it slept: the shelter it had, which wears off over the day. */
+    readonly rested: Float32Array;
     private readonly guard: Float32Array;
     /** Huts ever built, energy put into stores, earth moved. */
     built = 0;
@@ -417,6 +429,8 @@ export class Simulation {
     woven = 0;
     alloyed = 0;
     trades = 0;
+    /** Nests and holes made. */
+    denned = 0;
     /** Of those, how many near a home. */
     fields = 0;
     /** Energy milked from living animals. */
@@ -496,7 +510,7 @@ export class Simulation {
         this.holding = new Uint8Array(n); this.knows = new Uint16Array(n);
         this.memes = new Float32Array(n * MEME_COUNT).fill(-1);
         this.home = new Int32Array(n).fill(-1); this.homeUid = new Int32Array(n);
-        this.shelter = f(); this.guard = f();
+        this.shelter = f(); this.rested = f(); this.guard = f();
         this.structures = new Structures(Math.ceil(HUT_DENSITY * 4 * Math.PI * settings.radius ** 2), settings.radius + this.terrain.ceiling + 0.1);
         this.usedAt = new Int32Array(n).fill(-SHOWING); this.wanted = new Int32Array(n).fill(-1);
         this.shows = new Uint16Array(n); this.mine = new Int32Array(n).fill(-1);
@@ -623,7 +637,7 @@ export class Simulation {
         this.holding[i] = this.knows[i] = this.wears[i] = this.load[i] = this.trip[i] = 0;
         this.practice.fill(0, i * CRAFT_COUNT, (i + 1) * CRAFT_COUNT);
         this.home[i] = -1;
-        this.shelter[i] = this.guard[i] = 0;
+        this.shelter[i] = this.guard[i] = this.rested[i] = 0;
         this.memes.fill(-1, i * MEME_COUNT, (i + 1) * MEME_COUNT);
         this.usedAt[i] = -SHOWING;
         this.wanted[i] = this.mine[i] = this.raid[i] = -1;
@@ -809,7 +823,7 @@ export class Simulation {
             const id = s.ids[k];
             // nobody sweeps the leaves out of an empty one
             const neglect = this.tick - s.usedAt[id] > ABANDONED ? 3 : 1;
-            s.wood[id] -= 64 / WOOD_LASTS * neglect / s.qualities(id).lasts * (0.5 + 0.5 * s.finished(id));
+            s.wood[id] -= 64 / WOOD_LASTS * neglect / s.sturdy(id) * (0.5 + 0.5 * s.finished(id));
             s.stone[id] = Math.max(0, s.stone[id] - 64 / STONE_LASTS);
             const burning = s.burning(id, this.tick);
             const rotten = s.store[id] * STORE_ROT * 64 * s.qualities(id).rot * (burning ? SMOKE : 1) / (1 + POTS_KEEP * s.pots[id]);
@@ -1061,7 +1075,7 @@ export class Simulation {
         const cracks = (0.5 * plants + 0.7 * meat) * use(Use.CRACK) / 0.7, reaches = plants * use(Use.REACH) / 0.7, hits = (meat + 0.3 * brave) * use(Use.HIT);
         const value = (kind: number) => cracks * EDGE[kind] + reaches * LENGTH[kind] + hits * blow(kind, strength), held = this.holding[i];
         for (const kind of ALL_KINDS) worth[kind] = kind <= 3 || kind === Item.FLAKE || isJoined(kind) ? value(kind) : 0;
-        const { structures: s } = this, home = this.keepHome(i), builds = this.habit(i, 'building'), fire = this.knows[i] & Skill.FIRE ? this.habit(i, 'fire') : 0;
+        const { structures: s } = this, home = this.houseOf(i), builds = this.builds(i), fire = this.knows[i] & Skill.FIRE ? this.habit(i, 'fire') : 0;
         worth[Item.COAL] = home >= 0 && s.fuel[home] < MAX_FUEL - COAL_FUEL ? 1.5 * fire : 0;
         // at first only because it glitters
         const firing = 1 + 1.5 * this.practice[i * CRAFT_COUNT + Craft.FIRE];
@@ -1108,7 +1122,19 @@ export class Simulation {
     /** The hut it lives in, as long as that stands and belongs to its people, or -1. Changes nothing, so it is safe for whoever watches. */
     homeOf(i: number): number {
         const home = this.home[i], { structures: s } = this;
-        return home >= 0 && s.uid[home] === this.homeUid[i] && samePeople(s.sign[home], this.memes[i * MEME_COUNT + M.sign]) ? home : -1;
+        return home >= 0 && s.uid[home] === this.homeUid[i] && this.belongs(i, s.sign[home]) ? home : -1;
+    }
+
+    /** A den is for whoever lives in it. Children belong where they were born, and the grown to their people. */
+    private belongs(i: number, house: number): boolean {
+        const sign = this.memes[i * MEME_COUNT + M.sign];
+        return house < 0 || samePeople(house, sign) || (sign < 0 && this.growth[i] < 1);
+    }
+
+    /** Its home, if that is a house and not just a den. */
+    private houseOf(i: number): number {
+        const home = this.homeOf(i);
+        return home >= 0 && !this.structures.isDen(home) ? home : -1;
     }
 
     /** The same, but who has lost its hut forgets it for good. */
@@ -1130,27 +1156,84 @@ export class Simulation {
         if (home >= 0) this.homeUid[i] = this.structures.uid[home];
     }
 
+    /** Looks for an empty den, or makes one: a nest of what it has in its hands, or a hole dug with claws. Needs no culture and hardly any brain. */
+    private findDen(i: number, hunger: number): number {
+        const { structures: s, random, traits: t } = this, x = this.x[i], y = this.y[i], z = this.z[i];
+        if (hunger > 0.6 || this.height[i] < 0.05 || random.next() >= DEN_CHANCE) return -1;
+        let den = s.nearest(x, y, z, HOME_RANGE / 2, -1, this.tick - ABANDONED / 2, true);
+        if (den < 0) {
+            const kind = this.holding[i], weaves = kind === Item.STICK || kind === Item.FIBRE;
+            // the heavy need a bigger hole
+            if (!weaves && random.next() >= (0.1 + this.genes[i * GENE_COUNT + G.attack]) / (1 + t.mass[i])) return -1;
+            if (s.dens() >= s.capacity / 2 || s.nearest(x, y, z, DEN_SPACING) >= 0) return -1;
+            den = s.found(x, y, z, this.height[i], -1, HOUSES.indexOf(weaves ? 'nest' : 'burrow'), this.tick);
+            if (den < 0) return -1;
+            if (weaves) this.holding[i] = 0;
+            this.energy[i] *= 1 - DEN_COST;
+            this.denned++;
+        }
+        this.settleIn(i, den);
+        return den;
+    }
+
+    /** The young stay at home until they get hungry. */
+    private staysIn(i: number, hunger: number): boolean {
+        return this.growth[i] < 1 && hunger < 0.5;
+    }
+
+    /** Sleeps, heals and raises its young there, and keeps it in order. Returns the den if it wants to go there, or -1. */
+    private denLife(i: number, den: number, hunger: number, dark: boolean): number {
+        const { structures: s } = this, d = Math.sqrt((s.x[den] - this.x[i]) ** 2 + (s.y[den] - this.y[i]) ** 2 + (s.z[den] - this.z[i]) ** 2);
+        // sooner or later the young leave, and others just wander too far
+        if (d > HOME_RANGE || (this.growth[i] >= 1 && this.random.next() < LEAVES_HOME)) return this.home[i] = -1;
+        const { inside } = s.qualities(den);
+        if (d < inside) {
+            s.usedAt[den] = this.tick;
+            s.wood[den] = 1;
+            this.shelter[i] = s.comfort(den);
+            this.guard[i] = s.guard(den);
+        }
+        return d > inside * 0.6 && ((dark && hunger < 0.8) || this.sick[i] > 0 || this.staysIn(i, hunger)) ? den : -1;
+    }
+
     /** Life in and around a hut: building, storing, eating from the store. Returns the hut it wants to go to now, or -1. */
     private homeLife(i: number, hunger: number, dark: boolean): number {
         const { structures: s, random, energy, traits: t } = this, px = this.x[i], py = this.y[i], pz = this.z[i];
-        const sign = this.memes[i * MEME_COUNT + M.sign], builds = this.habit(i, 'building'), kind = this.holding[i];
+        const sign = this.memes[i * MEME_COUNT + M.sign], builds = this.builds(i), kind = this.holding[i];
         let home = this.keepHome(i);
+        if (home >= 0 && s.isDen(home)) {
+            // whoever finds a house of its people moves, and whoever can plan makes one of the den
+            const house = sign >= 0 && random.next() < 0.03 ? s.nearest(px, py, pz, HOME_RANGE, sign, this.tick - ABANDONED, false) : -1;
+            if (house < 0 && !(kind === Item.STICK && random.next() < FOUNDING * builds)) return this.denLife(i, home, hunger, dark);
+            if (house >= 0) {
+                this.settleIn(i, home = house);
+                if (!samePeople(s.sign[home], sign)) s.sign[home] = sign;
+            } else {
+                s.kind[home] = houseFor(this.memes, i * MEME_COUNT);
+                s.sign[home] = sign;
+                s.wood[home] = 1;
+                s.work[home] = foresight(t.wits[i]);
+                this.holding[i] = 0;
+                this.built++;
+            }
+        }
         if (home < 0) {
             if (random.next() < 0.15) {
-                home = s.nearest(px, py, pz, HOME_RANGE, sign, this.tick - ABANDONED);
+                if (sign >= 0) home = s.nearest(px, py, pz, HOME_RANGE, sign, this.tick - ABANDONED, false);
                 this.settleIn(i, home);
                 // who moves into an empty hut paints it anew
                 if (home >= 0 && !samePeople(s.sign[home], sign)) s.sign[home] = sign;
             }
             // nobody around has one, so somebody has to begin
-            if (home < 0 && kind === Item.STICK && this.height[i] > 0.02 && random.next() < FOUNDING * builds && s.nearest(px, py, pz, HUT_SPACING) < 0) {
+            if (home < 0 && kind === Item.STICK && this.height[i] > 0.02 && random.next() < FOUNDING * builds && s.nearest(px, py, pz, HUT_SPACING, undefined, 0, false) < 0) {
                 home = s.found(px, py, pz, this.height[i], sign, houseFor(this.memes, i * MEME_COUNT), this.tick);
                 if (home < 0) return -1;
+                s.work[home] = foresight(t.wits[i]);
                 this.settleIn(i, home);
                 this.holding[i] = 0;
                 this.built++;
             }
-            if (home < 0) return -1;
+            if (home < 0) return this.findDen(i, hunger);
         }
         const d = Math.sqrt((s.x[home] - px) ** 2 + (s.y[home] - py) ** 2 + (s.z[home] - pz) ** 2);
         // a trader on its way has not moved out
@@ -1180,6 +1263,11 @@ export class Simulation {
                 if (skill > 0) { this.learn(i, skill); this.studied++; }
             }
             this.guard[i] = s.guard(home);
+            // whoever lives well in a house wants to have one
+            if (reason(t.wits[i]) > 0 && random.next() < CONVINCES * s.comfort(home)) {
+                const own = i * MEME_COUNT + M.building;
+                this.memes[own] += (1 - this.memes[own]) * (this.memes[own] < 0 ? 0.7 : 0.2);
+            }
             this.tendFire(i, home, dark || smelts || (hunger > 0.55 && s.store[home] > 0));
             this.tinker(i, home);
             this.browse(i, home);
@@ -1192,7 +1280,7 @@ export class Simulation {
             else if (delivers) {
                 if (spare) s.shelf[home * 16 + kind]++;
                 else if (potted) s.pots[home]++;
-                else if (builds > 0 && missing) (kind === Item.STICK ? s.wood : s.stone)[home]++;
+                else if (builds > 0 && missing) s.add(home, kind === Item.STONE, foresight(t.wits[i]));
                 else s.fuel[home] += heat;
                 this.holding[i] = 0;
             }
@@ -1209,7 +1297,7 @@ export class Simulation {
         }
         const planting = this.carried[i] > 0 ? this.habit(i, 'planting') : 0;
         if (planting > 0 && d > inside && d < FIELD && random.next() < planting && this.roomAt(px, py, pz, ELBOW_ROOM)) this.carried[i] = 1;
-        const wants = delivers || (planting > 0 && d > FIELD * 0.8 && random.next() < planting) || this.loot[i] > 0 || (kind === Item.COPPER && s.machine[home] === Machine.NONE && s.finished(home) >= 1 && this.habit(i, 'industry') > 0) || (dark && hunger < 0.8) || this.sick[i] > 0 || (hunger > 0.5 && s.store[home] > 4);
+        const wants = delivers || (planting > 0 && d > FIELD * 0.8 && random.next() < planting) || this.loot[i] > 0 || (kind === Item.COPPER && s.machine[home] === Machine.NONE && s.finished(home) >= 1 && this.habit(i, 'industry') > 0) || (dark && hunger < 0.8) || this.sick[i] > 0 || this.staysIn(i, hunger) || (hunger > 0.5 && s.store[home] > 4);
         return wants && d > inside * 0.6 ? home : -1;
     }
 
@@ -1243,7 +1331,7 @@ export class Simulation {
 
     /** Carries what its house has plenty of to one that lacks it, and brings back what is short at home. Returns the hut it is on its way to, or -1. */
     private barter(i: number, hunger: number): number {
-        const { structures: s, random, feuds } = this, o = i * CRAFT_COUNT, home = this.homeOf(i);
+        const { structures: s, random, feuds } = this, o = i * CRAFT_COUNT, home = this.houseOf(i);
         const from = (id: number) => Math.sqrt((s.x[id] - this.x[i]) ** 2 + (s.y[id] - this.y[i]) ** 2 + (s.z[id] - this.z[i]) ** 2);
         const load = LOAD + (this.wears[i] === Item.BASKET ? BASKET_HOLDS : 0) + Math.floor(2 * this.practice[o + Craft.TRADE]);
         if (this.trip[i] === 0) {
@@ -1445,7 +1533,7 @@ export class Simulation {
             if (this.height[i] >= 0 || h < -0.25 || h > 0.2) return;
             target = -0.3;
         } else {
-            const home = this.keepHome(i);
+            const home = this.houseOf(i);
             if (home < 0 || h < -0.4 || (s.x[home] - x) ** 2 + (s.y[home] - y) ** 2 + (s.z[home] - z) ** 2 > 1.1) return;
             target = Math.max(0.06, s.height[home]);
         }
@@ -1457,6 +1545,11 @@ export class Simulation {
     /** How strongly it keeps a habit that no gene knows of. */
     private habit(i: number, meme: MemeName): number {
         return bend(0, this.memes[i * MEME_COUNT + M[meme]], reason(this.traits.wits[i]));
+    }
+
+    /** How keen it is to build, which also takes some foresight. */
+    private builds(i: number): number {
+        return this.habit(i, 'building') * foresight(this.traits.wits[i]);
     }
 
     /** Learns something new, and takes a liking to it. */
@@ -1739,7 +1832,7 @@ export class Simulation {
 
         if (mind > 0) {
             if (inventMeme(random, memes, i, teacher, mind)) this.ideas++;
-            if (teacher >= 0 && copyMeme(random, memes, teacher, i, mind, energy[teacher] / t.maxEnergy[teacher] > 1 - hunger, this.homeOf(i) >= 0)) this.copied++;
+            if (teacher >= 0 && copyMeme(random, memes, teacher, i, mind, energy[teacher] / t.maxEnergy[teacher] > 1 - hunger, this.houseOf(i) >= 0)) this.copied++;
             if (teacher >= 0 && t.grasp[i] > 0 && random.next() < TELLING * mind * (growth[i] < 1 ? YOUTH : 1)) apprentice(this.practice, teacher * CRAFT_COUNT, i * CRAFT_COUNT);
             if (teacher >= 0 && pupil > 0 && random.next() < TELLING * mind * (growth[i] < 1 ? YOUTH : 1)) {
                 const skill = this.oneOf(this.knows[teacher] & ~this.knows[i]);
@@ -1855,7 +1948,7 @@ export class Simulation {
 
         this.shelter[i] = this.guard[i] = 0;
         if (this.holding[i] === Item.STICK && this.disasters.heat[this.cell[i]] > 0.02 && (this.knows[i] & Skill.FIRE) === 0 && random.next() < LAVA_SHOWS * t.wits[i]) this.discover(i, Skill.FIRE);
-        if (sign >= 0 && activity !== Activity.FLEE && activity !== Activity.FIGHT && activity !== Activity.HUNT) {
+        if (activity !== Activity.FLEE && activity !== Activity.FIGHT && activity !== Activity.HUNT) {
             const calm = activity === Activity.WANDER || activity === Activity.REST;
             const robs = calm || activity === Activity.GRAZE ? this.plunder(i, hunger, party) : -1;
             const sells = robs < 0 && (calm || activity === Activity.GRAZE) ? this.barter(i, hunger) : -1;
@@ -1876,8 +1969,8 @@ export class Simulation {
                 activity = Activity.REST;
                 throttle = 0;
             }
-            else if (robs < 0 && home < 0 && (calm || activity === Activity.GRAZE) && hunger < DIG_HUNGER && this.keepHome(i) >= 0) {
-                const goal = this.digOre(i, this.keepHome(i));
+            else if (robs < 0 && home < 0 && (calm || activity === Activity.GRAZE) && hunger < DIG_HUNGER && this.houseOf(i) >= 0) {
+                const goal = this.digOre(i, this.houseOf(i));
                 if (goal >= 0) {
                     const o = this.patchCell[goal] * 3, d = terrain.cellDirections;
                     const dx = d[o] * r - px, dy = d[o + 1] * r - py, dz = d[o + 2] * r - pz, distance = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-4;
@@ -1985,7 +2078,7 @@ export class Simulation {
 
     /** Whether what it holds is of any use to it. */
     private keeps(i: number): boolean {
-        const kind = this.holding[i], home = this.home[i], { fuel } = this.structures;
+        const kind = this.holding[i], home = this.houseOf(i), { fuel } = this.structures;
         if (isMetal(kind)) return true;
         if (worked(kind) > 0) return this.judge(i)[worked(kind)] > 0 || (this.knows[i] & Skill.WEAVING) !== 0;
         if (kind === Item.CLOAK || kind === Item.BASKET) return this.gain(i, kind) > 0 || (home >= 0 && this.structures.shelf[home * 16 + kind] < SHELF);
@@ -2075,8 +2168,10 @@ export class Simulation {
         const pace = t.pace[i], maxEnergy = t.maxEnergy[i];
         const body = growth[i] * growth[i];              // current share of adult mass
         const appetite = t.appetite[i] * growth[i];
+        this.rested[i] = Math.max(this.shelter[i], this.rested[i] * TIRES);
+        const rested = this.rested[i];
         const cloak = this.wears[i] === Item.CLOAK && this.inWater[i] === 0 ? 1 - CLOAK_WARMS * (0.4 + 0.6 * this.terrain.cold[this.cell[i]]) : 1;
-        let e = energy[i] - UPKEEP * cloak * t.upkeep[i] * body * (this.activity[i] === Activity.REST ? 0.5 * (1 - 0.4 * this.shelter[i]) : 1);
+        let e = energy[i] - UPKEEP * cloak * t.upkeep[i] * body / (1 + FRESH * rested) * (this.activity[i] === Activity.REST ? 0.5 / (1 + this.shelter[i]) : 1);
 
         // income
         if (e < maxEnergy) {
@@ -2110,7 +2205,7 @@ export class Simulation {
         const squalor = this.filth[this.patchOf[this.cell[i]]] - 1;
         // whoever was bitten to death here did not die of the dirt
         if (squalor > 0 && hp[i] > 0) {
-            hp[i] -= SQUALOR * Math.min(1, this.settings.disease) * squalor * (1 - 0.7 * t.resistance[i]);
+            hp[i] -= (1 - CLEAN * Math.min(1, this.shelter[i])) * SQUALOR * Math.min(1, this.settings.disease) * squalor * (1 - 0.7 * t.resistance[i]);
             if (hp[i] <= 0) { energy[i] = e; return Cause.DISEASE; }
         }
         if (this.disasters.heat[this.cell[i]] > BURNING) {
@@ -2139,13 +2234,13 @@ export class Simulation {
             if (hp[i] <= 0) { energy[i] = 0; return Cause.HUNGER; }
         } else {
             const full = t.maxHp[i] * growth[i];
-            if (hp[i] < full && e > maxEnergy * 0.2 && this.sick[i] <= 0) { hp[i] = Math.min(full, hp[i] + 0.05 * pace * (1 + 2 * this.shelter[i]) / (1 + this.filth[this.patchOf[this.cell[i]]])); e -= 0.03 * pace; }
+            if (hp[i] < full && e > maxEnergy * 0.2 && this.sick[i] <= 0) { hp[i] = Math.min(full, hp[i] + 0.05 * pace * (1 + 2 * rested) / (1 + this.filth[this.patchOf[this.cell[i]]])); e -= 0.03 * pace; }
             if (growth[i] < 1) {
                 if (e > maxEnergy * 0.15) {
-                    const grown = Math.min(1 - growth[i], 0.0015 * pace);
+                    const care = 1 + NURSERY * rested, grown = Math.min(1 - growth[i], 0.0015 * pace * care);
                     growth[i] += grown;
                     hp[i] += grown * t.maxHp[i];
-                    e -= grown * t.mass[i] * 30;
+                    e -= grown / care * t.mass[i] * 30;
                 }
             } else if (this.broodCooldown[i] > 0) {
                 this.broodCooldown[i] -= pace / (1 + BARREN * this.filth[this.patchOf[this.cell[i]]] ** 3);
@@ -2496,7 +2591,7 @@ export class Simulation {
         const paired = partner >= 0 && this.uid[partner] !== 0;
         const litter = t.litter[i];
         // cloning works anywhere but wastes more; finding a partner is what being social buys
-        const share = 0.6 * e * (paired ? 0.9 : 0.7) * (1 + 0.1 * this.shelter[i]) / litter;
+        const share = 0.6 * e * (paired ? 0.9 : 0.7) * (1 + HEIRLOOM * this.rested[i]) / litter;
         const plant = t.rooted[i] === 1;
         // tall plants let their seeds fly further
         const spread = plant ? 0.2 + 0.25 * random.next() + 0.9 * t.tall[i] : 0.12;
@@ -2513,6 +2608,7 @@ export class Simulation {
             this.spawn(child, x, y, z, t.birthSize[i], 0);
             this.energy[child] = Math.min(share, this.traits.maxEnergy[child]);
             this.generation[child] = this.generation[i] + 1;
+            if (!plant && !rooted) this.settleIn(child, this.homeOf(i));
             if (rooted) this.plantBirths++;
             else this.births++;
             if (rooted && !plant) this.tookRoot++;

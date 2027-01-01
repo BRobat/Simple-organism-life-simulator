@@ -19,6 +19,9 @@ const DISLOYAL = 0.1;          // chance that somebody with a home joins another
 /** How much a critter thinks for itself, 0 to 1. Below a certain brain there is no culture at all. */
 export const reason = (wits: number) => Math.max(0, Math.min(1, (wits - 0.08) / 0.3));
 
+/** How well it can think ahead, 0 to 1, which takes more brain than just copying others. A house is a plan of many steps. */
+export const foresight = (wits: number) => Math.max(0, Math.min(1, (wits - 0.15) / 0.3));
+
 /** An instinct, as far as culture lets it through. */
 export const bend = (instinct: number, meme: number, mind: number) => meme < 0 ? instinct : instinct + (meme - instinct) * 0.85 * mind;
 

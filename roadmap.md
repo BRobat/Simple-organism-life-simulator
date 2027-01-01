@@ -25,6 +25,7 @@ The aim is a full civilization that grows by itself: nobody scripts it, it can f
 7. Farming and herding as habits: seeds carried home, milk, hunters driven off. Fire does not clear land yet
    And tools that do what their materials allow, joined out of two things
 8. Crafts and trade: baskets, cloaks, bronze, practice and masters, prices, bargains between neighbouring houses
+   And dens for everybody: nests and holes. Houses take foresight, and pay back more
 
 ## Next
 
