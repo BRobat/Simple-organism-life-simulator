@@ -1,6 +1,9 @@
-# Simple Organism Life simulator
+# SOLS 2, a Simple Organism Life Simulator
 
-you can check it here: https://bartrobat.com/sols
+A planet where everything alive is a critter. They evolve into plants, hunters, farmers and builders, pass on what they learn, and
+some of them work out fire, copper and steam.
+
+It shares its name and its idea with the first SOLS (https://bartrobat.com/projects/sols) and was rebuilt from the ground up.
 
 ## Setup
 Download [Node.js](https://nodejs.org/en/download/) (22 or newer to run the tests).
