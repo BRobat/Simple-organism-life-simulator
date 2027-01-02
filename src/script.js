@@ -3,6 +3,7 @@ import Preview from './Engine/World/preview.ts'
 import { CRAFTS } from './Engine/Simulation/crafts.ts'
 import { GENES, G, SAFE_LAND, SAFE_SWIM } from './Engine/Simulation/genes.ts'
 import { MEMES, M, reason } from './Engine/Simulation/culture.ts'
+import { TICKS_PER_SECOND, dayOf } from './Engine/Simulation/simulation.ts'
 import { HOUSES } from './Engine/Simulation/structures.ts'
 import { PEOPLES } from './Engine/Simulation/war.ts'
 import { generateName } from './Engine/Utils/name-generator.ts'
@@ -105,10 +106,11 @@ byId('strengthInput').addEventListener('input', (event) => {
     byId('strengthValue').textContent = `${event.target.value}%`
 })
 
+const SPEEDS = [0, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 16]
 byId('speedInput').addEventListener('input', (event) => {
-    const speed = Number(event.target.value)
+    const speed = SPEEDS[Number(event.target.value)]
     engine.world.setSpeed(speed)
-    byId('speedValue').innerText = speed === 0 ? 'paused' : `${speed}x`
+    byId('speedValue').textContent = speed === 0 ? 'paused' : `${speed}x`
 })
 
 // drawing shadows takes about as long as drawing the rest
@@ -232,7 +234,8 @@ const worldRows = () => {
     const deaths = Object.entries(stats.deaths).filter(([, count]) => count > 0)
     return [
         row('FPS', Math.round(engine.time.currentFPS)),
-        row('Ticks per second', Math.round(rate)),
+        // less than the slider says when there is too much going on for this computer
+        row('speed reached', `${(rate / TICKS_PER_SECOND).toFixed(1)}x`),
         row('Seed', settings.seed),
         title('Plants'),
         row('trees', stats.trees),
@@ -393,6 +396,7 @@ setInterval(() => {
     byId('population').textContent = !stats ? 'Growing a planet...'
         : stats.population + stats.plants > 0 ? `${count(stats.population)} animals, ${count(stats.plants)} plants`
         : Object.values(stats.deaths).some(Boolean) || stats.plantDeaths ? 'Everyone died' : 'No critters yet'
+    byId('day').textContent = stats ? `Day ${count(dayOf(stats.tick))}` : ''
     byId('worldInfo').replaceChildren(...worldRows())
 
     updateFollow()

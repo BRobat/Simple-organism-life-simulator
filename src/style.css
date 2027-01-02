@@ -209,6 +209,15 @@ button {
     }
 }
 
+#day {
+    display: block;
+    color: var(--accent-bright);
+}
+
+#day:empty {
+    display: none;
+}
+
 summary.panel-title {
     cursor: pointer;
     border-radius: var(--radius-card);

@@ -9,7 +9,7 @@ import DisasterEffects from './disasters.ts'
 import LightSource from './light.ts'
 import Sun from './sun.ts'
 import type { FromWorker, ToWorker } from '../Simulation/protocol.ts'
-import { DEFAULT_SETTINGS } from '../Simulation/simulation.ts'
+import { DEFAULT_SETTINGS, TICKS_PER_SECOND } from '../Simulation/simulation.ts'
 import type { SimulationSettings } from '../Simulation/simulation.ts'
 import type { CritterInfo, Stats } from '../Simulation/snapshot.ts'
 import type { DisasterState } from '../Simulation/disasters.ts'
@@ -18,6 +18,10 @@ import type { Brush } from '../Simulation/terrain.ts'
 
 /** The camera comes at least this close to follow someone. */
 const CLOSE = 2.2
+
+/** Frames per second while time runs fast, and when the computer still cannot keep up. What is not drawn leaves more for the simulation. */
+const FAST_FRAMES = 30
+const BUSY_FRAMES = 20
 
 /** The visible world. All the life happens in the worker; this only shows its latest snapshot. */
 export default class World {
@@ -38,6 +42,9 @@ export default class World {
     stats?: Stats
     /** Ticks per second the worker manages. */
     rate = 0
+    /** Whether that has been less than it should be, at the speed it is set to. */
+    behind = false
+    private speedSince = 0
     selected?: CritterInfo
     /** Whether the camera goes where the selected critter goes. */
     following = false
@@ -64,7 +71,8 @@ export default class World {
         this.destroy()
         this.settings = settings
         this.stats = this.selected = undefined
-        this.following = false
+        this.following = this.behind = false
+        this.speedSince = performance.now()
         this.engine.camera.frame(settings.radius)
 
         this.worker = new Worker(new URL('../Simulation/worker.ts', import.meta.url), { type: 'module' })
@@ -103,6 +111,7 @@ export default class World {
             this.stats = message.stats
             this.disasters = message.disasters
             this.rate = message.rate
+            this.pace()
             const last = this.selected?.uid
             this.selected = message.selected
             if (this.following && this.selected?.uid !== last) this.succeed()
@@ -112,7 +121,17 @@ export default class World {
 
     setSpeed(speed: number): void {
         this.speed = speed
+        this.behind = false
+        this.speedSince = performance.now()
+        this.pace()
         this.send({ type: 'speed', speed })
+    }
+
+    /** Draws less often while time runs fast. Once it has fallen behind that stays so until the speed changes, or it would go back and forth. */
+    private pace(): void {
+        // the rate is measured over a second
+        if (performance.now() - this.speedSince > 2500 && this.rate < 0.9 * this.speed * TICKS_PER_SECOND) this.behind = true
+        this.engine.time.limit = this.speed <= 1 ? Infinity : this.behind ? BUSY_FRAMES : FAST_FRAMES
     }
 
     select(ray: THREE.Ray): void {

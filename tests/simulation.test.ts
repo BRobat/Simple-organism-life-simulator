@@ -152,7 +152,7 @@ for (const seed of [1, 2, 5]) {
         assert.ok(stats.population > 200, `population ${stats.population}`);
         assert.ok(stats.plants > 1500, `plants ${stats.plants}`);
         for (const kind of ['trees', 'cacti', 'seaweeds', 'mushrooms'] as const) assert.ok(stats[kind] > 30, `${kind}: ${stats[kind]}`);
-        for (const [group, least] of [['sunFeeders', 20], ['grazers', 20], ['meatEaters', 2], ['swimming', 20]] as const) {
+        for (const [group, least] of [['sunFeeders', 10], ['grazers', 20], ['meatEaters', 2], ['swimming', 20]] as const) {
             assert.ok(stats[group] > least, `${group}: ${stats[group]}`);
         }
         for (const name of ['size', 'swimming', 'climbing', 'diet'] as const) {

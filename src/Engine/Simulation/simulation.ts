@@ -51,6 +51,8 @@ export const DEFAULT_SETTINGS: SimulationSettings = {
 
 export const TICKS_PER_SECOND = 30;
 export const DAY_LENGTH = 3000;
+/** The first day is day 1. */
+export const dayOf = (tick: number) => Math.floor(tick / DAY_LENGTH) + 1;
 
 /** Critters look around and decide every few ticks, in turns. They move and act every tick. */
 const THINK_INTERVAL = 4;
@@ -178,6 +180,10 @@ const DIG_STEP = 0.02;
 const DIG_CHANCE = 0.4;       // per look around
 const DIG_COST = 2.5;          // energy per unit of height
 const EDIT_INTERVAL = 64;
+/** Ticks between two times that everyone is filed by place, see `tidy`. */
+const TIDY_INTERVAL = 240;
+/** With fewer critters than this, all of them are close enough in memory anyway. */
+const TIDY_FROM = 4000;
 
 // Fire. Wood and coal are stored energy: a hearth turns them into warmth, cooked food and copper.
 const STICK_FUEL = 6;
@@ -279,6 +285,22 @@ export const CAUSES = ['hunger', 'age', 'killed', 'drowned', 'driedOut', 'diseas
 const Cause = { HUNGER: 0, AGE: 1, KILLED: 2, DROWNED: 3, DRIED: 4, DISEASE: 5, BURNED: 6, METEORITE: 7 } as const;
 
 type TraitArrays = Record<TraitName, Float32Array>;
+
+// Puts the values of `order[i]` at i. There is one of these for each width, because a loop that meets only one kind of array is several times faster.
+function gather4(values: Uint32Array, order: Int32Array, size: number): void {
+    const old = values.slice();
+    for (let i = 0, to = 0; i < order.length; i++) for (let from = order[i] * size, end = from + size; from < end; from++) values[to++] = old[from];
+}
+function gather2(values: Uint16Array, order: Int32Array): void {
+    const old = values.slice();
+    for (let i = 0; i < order.length; i++) values[i] = old[order[i]];
+}
+function gather1(values: Uint8Array, order: Int32Array): void {
+    const old = values.slice();
+    for (let i = 0; i < order.length; i++) values[i] = old[order[i]];
+}
+
+type Movable = Float32Array | Int32Array | Int16Array | Uint16Array | Uint8Array;
 
 /**
  * The whole ecosystem. Knows nothing about rendering or the DOM: it runs in a worker, and in Node for tests.
@@ -486,6 +508,8 @@ export class Simulation {
     private readonly grid: Grid;
     private readonly plantGrid: Grid;
     private readonly gridIds: Int32Array;
+    /** How many times everyone got a new id, see `tidy`. */
+    tidied = 0;
     private nextUid = 1;
     private sunX = 1;
     private sunZ = 0;
@@ -740,6 +764,8 @@ export class Simulation {
         this.weatherHuts();
         if (this.tick % EDIT_INTERVAL === 0) this.settleEdits();
 
+        if (this.tick % TIDY_INTERVAL === 0 && this.population > TIDY_FROM) this.tidy();
+
         // The grid may lag a few ticks: queries test real positions, and nobody gets far in that time.
         if (this.tick % THINK_INTERVAL === 1) {
             const count = this.gather(0);
@@ -765,6 +791,55 @@ export class Simulation {
             const cause = this.live(i);
             if (cause >= 0) this.die(k, cause);
         }
+    }
+
+    /** Everything there is to know about a critter that is filed under its id, with the number of values each has. */
+    private perCritter(): [Movable, number][] {
+        const one: Movable[] = [
+            ...Object.values(this.traits), this.hx, this.hy, this.hz, this.wx, this.wy, this.wz, this.energy, this.hp, this.age, this.growth,
+            this.height, this.strength, this.throttle, this.shade, this.cooldown, this.broodCooldown, this.inWater, this.sick, this.activity,
+            this.effect, this.effectTime, this.alarm, this.kin, this.generation, this.target, this.targetUid, this.mate, this.wears, this.cargo,
+            this.load, this.trip, this.dest, this.destUid, this.holding, this.knows, this.home, this.homeUid, this.shelter, this.rested, this.guard,
+            this.usedAt, this.wanted, this.shows, this.mine, this.raid, this.raidUid, this.loot, this.allies, this.seedWorth, this.milks, this.ripe,
+            this.carried, this.seedGeneration,
+            // corpses follow in these, and stay where they are
+            this.x, this.y, this.z, this.uid, this.cell,
+        ];
+        return [...one.map((values): [Movable, number] => [values, 1]),
+            [this.eaten, 3], [this.genes, GENE_COUNT], [this.seeds, GENE_COUNT], [this.memes, MEME_COUNT], [this.practice, CRAFT_COUNT]];
+    }
+
+    /**
+     * Gives everyone a new id, so that those who live close to each other are also close in memory. Most of the time goes into
+     * looking at neighbours, and that is faster when they are not spread all over it. Only `uid` still tells who is who.
+     */
+    tidy(): void {
+        const { alive, population, capacity: n, target, mate, freeCritters } = this, { rooted } = this.traits, moved = new Int32Array(n);
+        // animals first, area by area, and then plants in the same way
+        const areas = this.leaves.length, place = (i: number) => this.sunOf[this.patchOf[this.cell[i]]] + rooted[i] * areas;
+        const start = new Int32Array(2 * areas + 1), order = new Int32Array(population);
+        let top = 0;
+        for (let k = 0; k < population; k++) { start[place(alive[k]) + 1]++; top = Math.max(top, alive[k] + 1); }
+        for (let a = 0; a < 2 * areas; a++) start[a + 1] += start[a];
+        for (let k = 0; k < population; k++) order[moved[alive[k]] = start[place(alive[k])]++] = alive[k];
+        // free ids come after them
+        for (let k = 0; k < n - population; k++) moved[freeCritters[k]] = n - 1 - k;
+
+        for (const [values, size] of this.perCritter()) {
+            const { buffer, byteOffset: at, BYTES_PER_ELEMENT: bytes } = values, length = top * size;
+            if (bytes === 4) gather4(new Uint32Array(buffer, at, length), order, size);
+            else if (bytes === 2) gather2(new Uint16Array(buffer, at, length), order);
+            else gather1(new Uint8Array(buffer, at, length), order);
+        }
+        this.uid.fill(0, population, n);
+        for (let i = 0; i < population; i++) {
+            if (target[i] >= 0 && target[i] < n) target[i] = moved[target[i]];
+            if (mate[i] >= 0) mate[i] = moved[mate[i]];
+        }
+        for (const grid of [this.grid, this.plantGrid]) grid.rename(moved);
+        for (let k = 0; k < n - population; k++) freeCritters[k] = n - 1 - k;
+        for (let k = 0; k < population; k++) alive[k] = k;
+        this.tidied++;
     }
 
     /** Lists all animals, or all plants, in `gridIds`. */

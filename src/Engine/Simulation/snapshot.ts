@@ -8,7 +8,7 @@ import type { House } from './structures.ts';
 import { G, GENE_COUNT, GENES } from './genes.ts';
 import type { GeneName, Traits } from './genes.ts';
 import { BODY_SHAPE, PLANT_STRIDE, writeBody, writePlant } from './body.ts';
-import { Gait } from './gait.ts';
+import { Gait, refile } from './gait.ts';
 import { CAUSES, KIN_DISTANCE_SQ } from './simulation.ts';
 import type { Simulation } from './simulation.ts';
 import type { Vec3 } from './terrain.ts';
@@ -152,7 +152,9 @@ export class SnapshotWriter {
     private readonly previous: Float32Array;
     private readonly gait: Gait;
     private tick: number;
+    /** Who had each id in the latest snapshot, and how often ids had changed by then. */
     private readonly seen: Int32Array;
+    private tidied: number;
 
     constructor(simulation: Simulation) {
         this.simulation = simulation;
@@ -160,6 +162,18 @@ export class SnapshotWriter {
         this.gait = new Gait(simulation.capacity);
         this.tick = simulation.tick;
         this.seen = new Int32Array(simulation.capacity);
+        this.tidied = simulation.tidied;
+    }
+
+    /** Finds everyone again after they got new ids. */
+    private follow(): void {
+        const { simulation: s, seen, previous, gait } = this, old = new Map<number, number>();
+        for (let i = 0; i < seen.length; i++) if (seen[i] > 0) old.set(seen[i], i);
+        const from = Int32Array.from(seen, (_, i) => s.uid[i] > 0 ? old.get(s.uid[i]) ?? -1 : -1);
+        refile(previous, from);
+        gait.refile(from);
+        for (let i = 0; i < seen.length; i++) seen[i] = from[i] < 0 ? 0 : s.uid[i];
+        this.tidied = s.tidied;
     }
 
     /** Packs all plants, which stand still and so need no previous position. Returns their number. */
@@ -178,6 +192,7 @@ export class SnapshotWriter {
     /** Fills `out` with all animals and corpses, and returns the number of records and the totals. */
     write(out: Float32Array, selected: number): { count: number; stats: Stats } {
         const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
+        if (s.tidied !== this.tidied) this.follow();
         const { previous, gait, seen } = this, ticks = s.tick - this.tick;
         this.tick = s.tick;
         let filth = 0;

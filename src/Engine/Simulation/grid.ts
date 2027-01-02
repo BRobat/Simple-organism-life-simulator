@@ -42,4 +42,10 @@ export class Grid {
         // filling backwards leaves start[c] at the first item of cell c
         for (let i = count - 1; i >= 0; i--) items[--start[cellOf[i]]] = ids[i];
     }
+
+    /** For when things get new ids. Those that `names` does not cover keep theirs. */
+    rename(names: Int32Array): void {
+        const { items, start } = this, count = start[start.length - 1];
+        for (let k = 0; k < count; k++) if (items[k] < names.length) items[k] = names[items[k]];
+    }
 }

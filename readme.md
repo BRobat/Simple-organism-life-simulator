@@ -28,7 +28,9 @@ npm run bench
 ## How it works
 
 The simulation (`src/Engine/Simulation`) runs in a Web Worker and knows nothing about rendering, so it also runs in Node.
-The page only draws the snapshots it receives.
+The page only draws the snapshots it receives. Each of them takes time from the simulation, so there are fewer while time
+runs fast, and the page then draws at most 30 frames per second, or 20 when the computer still cannot keep up.
+Now and then everyone gets a new id, so that neighbours are close in memory too (`tidy`): only `uid` says for good who is who.
 
 | File | What is in it |
 | --- | --- |
@@ -41,6 +43,7 @@ The page only draws the snapshots it receives.
 | `items.ts` | stones, sticks, bones, coal, ore and copper on the ground, and the skills |
 | `grid.ts` | neighbour search |
 | `snapshot.ts` | packs the state for the GPU, picking, info about one critter |
+| `ground.ts` | what the ground looks like, for the page |
 | `worker.ts`, `protocol.ts` | the loop, and the messages between worker and page |
 
 Animals (`World/critters.ts`) and plants (`World/plants.ts`) are two instanced draw calls each (`World/crowd.ts`): a detailed

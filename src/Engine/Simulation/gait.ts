@@ -25,6 +25,14 @@ export function roundLength(speed: number, leg: number): number {
     return 5 * swing(speed) * leg * (1 - run) + speed / BOUNDS * run;
 }
 
+/** Moves values that are kept for every id, to where `from` tells the old id for each new one, or -1 for somebody new. */
+export function refile(values: Float32Array, from: Int32Array): void {
+    const old = values.slice(), size = values.length / from.length;
+    for (let i = 0; i < from.length; i++) {
+        if (from[i] >= 0) for (let m = 0; m < size; m++) values[i * size + m] = old[from[i] * size + m];
+    }
+}
+
 /**
  * How every animal carries itself while it moves. The simulation turns and stops them from one tick to the next, as it only
  * cares where they are. Here that becomes the motion of a body with some weight. It is only for looks: nothing reads it back.
@@ -60,6 +68,11 @@ export class Gait {
         this.climb = new Float32Array(capacity);
         this.pose = new Float32Array(capacity);
         this.posed = new Float32Array(capacity);
+    }
+
+    /** See above. */
+    refile(from: Int32Array): void {
+        for (const values of [this.facing, this.velocity, this.states, this.spin, this.phase, this.advance, this.turn, this.climb, this.pose, this.posed]) refile(values, from);
     }
 
     /** Moves its three states towards what it is doing right now, all the way with a share of 1. */
