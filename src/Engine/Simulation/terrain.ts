@@ -15,8 +15,8 @@ export interface TerrainData {
     resolution: number;
     /** Height of every grid vertex relative to sea level: 6 faces of (resolution + 1)^2. */
     heights: Float32Array;
-    /** Vegetation each cell can carry, 0 to 1: 6 faces of resolution^2. */
-    capacity: Float32Array;
+    /** Rain that falls in each cell, 0 to 1: 6 faces of resolution^2. */
+    moisture: Float32Array;
 }
 
 const smoothstep = (a: number, b: number, x: number) => {
@@ -48,20 +48,20 @@ export class Heightmap implements TerrainData {
     readonly radius: number;
     readonly resolution: number;
     heights: Float32Array;
-    readonly capacity: Float32Array;
+    readonly moisture: Float32Array;
 
     // result of the last locate()
     private vertex = 0;
-    private fu = 0;
-    private fv = 0;
+    protected fu = 0;
+    protected fv = 0;
     /** Index of the cell found by the last heightAt(). */
     cell = 0;
 
-    constructor({ radius, resolution, heights, capacity }: TerrainData) {
+    constructor({ radius, resolution, heights, moisture }: TerrainData) {
         this.radius = radius;
         this.resolution = resolution;
         this.heights = heights;
-        this.capacity = capacity;
+        this.moisture = moisture;
     }
 
     /**
@@ -108,25 +108,29 @@ export class Terrain extends Heightmap {
     /** Counts changes of the heights, so that others know when to refresh. */
     version = 0;
     maxHeight = 0;
+    /** Cells where critters have moved earth since the last clearEdits(). Kept apart from `version`, since this goes on all the time. */
+    readonly edited: Uint8Array;
+    edits = 0;
 
     /** Directions of all vertices and cell centres, three numbers each. */
     readonly vertexDirections: Float32Array;
     readonly cellDirections: Float32Array;
-    /** Rainfall, and soil made rich by volcanoes, per cell. */
-    private readonly wet: Float32Array;
-    private readonly rich: Float32Array;
+    /** How cold each cell is, 0 to 1: near the poles and high up. */
+    readonly cold: Float32Array;
+    private readonly climate: Float32Array;
 
     constructor(settings: TerrainSettings) {
         const n = resolutionFor(settings.radius), cells = 6 * n * n;
         super({
             radius: settings.radius, resolution: n,
-            heights: new Float32Array(6 * (n + 1) * (n + 1)), capacity: new Float32Array(cells),
+            heights: new Float32Array(6 * (n + 1) * (n + 1)), moisture: new Float32Array(cells),
         });
         this.scale = Math.sqrt(settings.radius / 12);
         this.vertexDirections = directions(n + 1, (k) => 2 * k / n - 1);
         this.cellDirections = directions(n, (k) => (2 * k + 1) / n - 1);
-        this.wet = new Float32Array(cells);
-        this.rich = new Float32Array(cells);
+        this.climate = new Float32Array(cells);
+        this.edited = new Uint8Array(cells);
+        this.cold = new Float32Array(cells);
         this.generate(settings);
         this.ceiling = Math.max(this.maxHeight, 1.8 * this.scale);
         this.floor = -1.3 * this.scale;
@@ -186,32 +190,21 @@ export class Terrain extends Heightmap {
         }
 
         const c = this.cellDirections;
-        for (let i = 0; i < this.wet.length; i++) {
+        for (let i = 0; i < this.climate.length; i++) {
             const k = scale * 1.8;
-            this.wet[i] = climate.fbm(c[i * 3] * k, c[i * 3 + 1] * k, c[i * 3 + 2] * k, 3);
-            this.updateCapacity(i);
+            this.climate[i] = climate.fbm(c[i * 3] * k, c[i * 3 + 1] * k, c[i * 3 + 2] * k, 3);
+            this.updateClimate(i);
         }
     }
 
-    /** How much can grow in a cell, from its height, latitude and rainfall. */
-    private updateCapacity(i: number): void {
-        const d = this.cellDirections, o = i * 3, wet = this.wet[i];
+    /** Rain and cold in a cell, from its height, latitude and the weather there. */
+    private updateClimate(i: number): void {
+        const d = this.cellDirections, o = i * 3;
         const h = this.heightAt(d[o], d[o + 1], d[o + 2]);
-        let capacity: number;
-        if (h < 0) {
-            // algae: needs light, so only shallows are rich
-            capacity = Math.min(1, Math.exp(h / 0.45) * (0.95 + 0.5 * wet));
-        } else {
-            const cold = smoothstep(0.75, 1, Math.abs(d[o + 1])) + smoothstep(0.5, 0.95, h / this.scale);
-            capacity = smoothstep(-0.6, 0.1, wet) * (1 - Math.min(1, cold));
-        }
-        this.capacity[i] = Math.max(capacity, this.rich[i]);
-    }
-
-    /** Volcanic soil: from now on at least this much can grow here. */
-    enrich(cell: number, capacity: number): void {
-        this.rich[cell] = Math.max(this.rich[cell], capacity);
-        this.capacity[cell] = Math.max(this.capacity[cell], capacity);
+        const north = smoothstep(0.7, 1, Math.abs(d[o + 1]));
+        this.cold[i] = Math.min(1, h < 0 ? north * 0.6 : north + smoothstep(0.4, 0.95, h / this.scale));
+        // the coast gets more rain than the inland
+        this.moisture[i] = h < 0 ? 1 : Math.min(1, smoothstep(-0.55, 0.15, this.climate[i]) + 0.25 * (1 - smoothstep(0, 0.15, h / this.scale)));
     }
 
     verticesNear(at: Vec3, reach: number, visit: (index: number, distance: number) => void): void {
@@ -235,9 +228,9 @@ export class Terrain extends Heightmap {
         this.heights[vertex] = Math.min(this.ceiling, Math.max(this.floor, height));
     }
 
-    /** To be called after heights have changed around a place: other things will grow there now. */
+    /** To be called after heights have changed around a place: the climate is another one there now. */
     changed(at: Vec3, reach: number): void {
-        this.cellsNear(at, reach + 0.2, (i) => this.updateCapacity(i));
+        this.cellsNear(at, reach + 0.2, (i) => this.updateClimate(i));
         this.version++;
     }
 
@@ -261,6 +254,35 @@ export class Terrain extends Heightmap {
         // written only now, since smoothing reads the neighbours
         for (let k = 0; k < dabs.length; k += 2) this.setHeight(dabs[k], dabs[k + 1]);
         this.changed(at, size);
+    }
+
+    /**
+     * Moves a little earth around one spot, by hand, towards the height `target`. Returns how much has moved.
+     * It only looks at the few vertices around, where sculpt() goes through all of them. The edges of the cube's faces,
+     * where vertices exist more than once, are left alone.
+     */
+    dig(x: number, y: number, z: number, target: number, step: number): number {
+        const h = this.heightAt(x, y, z), n = this.resolution, side = n + 1, inFace = this.cell % (n * n);
+        const i = inFace % n, j = Math.floor(inFace / n);
+        if (i < 3 || j < 3 || i > n - 5 || j > n - 5 || Math.abs(target - h) < 0.008) return 0;
+        const cell = this.cell, vertex = Math.floor(cell / (n * n)) * side * side + (j + Math.round(this.fv)) * side + i + Math.round(this.fu);
+        let moved = 0;
+        for (let b = -1; b <= 1; b++) {
+            for (let a = -1; a <= 1; a++) {
+                const v = vertex + b * side + a, limit = step / (1 + a * a + b * b);
+                const change = Math.max(-limit, Math.min(limit, target - this.heights[v]));
+                this.setHeight(v, this.heights[v] + change);
+                moved += Math.abs(change);
+            }
+        }
+        for (let b = -2; b <= 2; b++) {
+            for (let a = -2; a <= 2; a++) {
+                this.updateClimate(cell + b * n + a);
+                this.edited[cell + b * n + a] = 1;
+            }
+        }
+        this.edits++;
+        return moved;
     }
 
     /**

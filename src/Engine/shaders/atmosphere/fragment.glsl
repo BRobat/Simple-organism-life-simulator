@@ -1,6 +1,7 @@
 uniform vec3 uSunDirection;
 uniform vec3 uAtmosphereDayColor;
 uniform vec3 uAtmosphereTwilightColor;
+uniform float uSmog;
 
 varying vec3 vNormal;
 varying vec3 vPosition;
@@ -19,6 +20,7 @@ void main()
     vec3 atmosphereColor = mix(uAtmosphereTwilightColor, uAtmosphereDayColor, atmosphereDayMix);
     color = mix(color, atmosphereColor, atmosphereDayMix);
     color += atmosphereColor;
+    color = mix(color, vec3(0.3, 0.21, 0.12), 0.85 * uSmog);
 
     // Alpha
     float edgeAlpha = dot(viewDirection, normal);

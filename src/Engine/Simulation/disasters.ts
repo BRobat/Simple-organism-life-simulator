@@ -56,9 +56,11 @@ interface Disaster {
  * ash that takes light away from a large part of the planet. Volcanoes leave rich soil.
  */
 export class Disasters {
-    /** Lava and glowing rock per terrain cell, 0 to 1. Cools down in Simulation.regrow(). */
+    /** Lava and glowing rock per terrain cell, 0 to 1. Cools down in Simulation.weather(). */
     readonly heat: Float32Array;
     readonly active: Disaster[] = [];
+    /** Cells that got fresh volcanic soil. The simulation takes them from here. */
+    readonly enriched: number[] = [];
     eruptions = 0;
     impacts = 0;
 
@@ -72,7 +74,7 @@ export class Disasters {
         this.terrain = terrain;
         this.random = random;
         this.frequency = frequency;
-        this.heat = new Float32Array(terrain.capacity.length);
+        this.heat = new Float32Array(terrain.moisture.length);
         this.wait = this.pause();
     }
 
@@ -96,7 +98,7 @@ export class Disasters {
     }
 
     /** Returns the places where the ground has moved, so that everyone there can be put back on it. */
-    step(vegetation: Float32Array): Shock[] {
+    step(): Shock[] {
         const shocks: Shock[] = [];
         if (--this.wait <= 0 && !this.active.some((d) => d.kind === 'volcano' && d.age < ERUPTION)) {
             this.wait = this.pause();
@@ -109,14 +111,14 @@ export class Disasters {
                 disaster.ash = Math.min(1, disaster.ash + 1 / 200);
                 if (age % GROWTH_STEP === 0) {
                     this.move(disaster, GROWTH_STEP / ERUPTION);
-                    this.burn(disaster, age / ERUPTION, vegetation);
+                    this.burn(disaster, age / ERUPTION);
                     shocks.push({ direction: disaster.direction, reach: disaster.size, impact: false });
                 }
             } else if (age === 0) {
                 this.impacts++;
                 disaster.ash = Math.min(1, 0.45 + 0.35 * disaster.size);
                 this.move(disaster, 1);
-                this.burn(disaster, 1, vegetation);
+                this.burn(disaster, 1);
                 shocks.push({ direction: disaster.direction, reach: disaster.size * BLAST, impact: true });
             } else if (age > 0) {
                 disaster.ash *= ASH_FADE;
@@ -132,11 +134,9 @@ export class Disasters {
         terrain.changed(direction, size * BLAST);
     }
 
-    private burn({ cells }: Disaster, progress: number, vegetation: Float32Array): void {
+    private burn({ cells }: Disaster, progress: number): void {
         for (const { index, flow } of cells) {
-            if (flow > progress) continue;
-            this.heat[index] = 1;
-            vegetation[index] = 0;
+            if (flow <= progress) this.heat[index] = 1;
         }
     }
 
@@ -178,7 +178,7 @@ export class Disasters {
             const around = Math.sin(d[o] * 60 / scale + phase) * Math.cos(d[o + 2] * 60 / scale) * Math.sin(d[o + 1] * 50 / scale + phase);
             const flow = r * 1.25 + around * 0.35;
             if (flow < 1) volcano.cells.push({ index, flow });
-            terrain.enrich(index, 1 - 0.5 * r);
+            this.enriched.push(index);
         });
     }
 

@@ -53,6 +53,7 @@ export default class Planet {
             transparent: true,
             depthWrite: false,
             uniforms: {
+                uSmog: new THREE.Uniform(0),
                 uSunDirection: new THREE.Uniform(new THREE.Vector3(1, 0, 0)),
                 uAtmosphereTwilightColor: new THREE.Uniform(new THREE.Color(tint.r, tint.g + 0.4, tint.b + 0.4)),
                 uAtmosphereDayColor: new THREE.Uniform(new THREE.Color(tint.r, tint.g, tint.b + 0.3)),
@@ -70,8 +71,12 @@ export default class Planet {
         geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
         geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
         geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
-        geometry.setAttribute('aVegetation', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
+        geometry.setAttribute('aSoil', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
+        geometry.setAttribute('aMoisture', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
         geometry.setAttribute('aHeat', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
+
+        geometry.setAttribute('aFilth', new THREE.BufferAttribute(new Uint8Array(count), 1, true))
+        geometry.setAttribute('aVeins', new THREE.BufferAttribute(new Uint8Array(count * 2), 2, true))
 
         let v = 0, k = 0
         for (let face = 0; face < 6; face++) {
@@ -126,18 +131,16 @@ export default class Planet {
     setHeights(heights: Float32Array): void {
         const n = this.resolution, old = this.map.heights
         this.map.heights = heights
-        let first = heights.length, last = -1, atEdge = false
+        let atEdge = false
         const side = n + 1, moved: number[] = []
         for (let v = 0; v < heights.length; v++) {
             if (heights[v] === old[v]) continue
-            if (v < first) first = v
-            last = v
             const inFace = v % (side * side), a = inFace % side, b = Math.floor(inFace / side)
             this.shapeVertex(this.geometry, Math.floor(v / (side * side)), a, b, v)
             moved.push(v)
             if (Math.min(a, b) < 2 || Math.max(a, b) > n - 2) atEdge = true
         }
-        if (last < 0) return
+        if (moved.length === 0) return
         // the neighbours lean another way too, and at an edge some of those belong to another face of the cube
         const leaning = new Set<number>()
         for (const v of moved) {
@@ -151,12 +154,12 @@ export default class Planet {
         }
         for (const v of leaning) this.shadeVertex(this.geometry, v)
         const normals = this.geometry.getAttribute('normal') as THREE.BufferAttribute
-        const from = atEdge ? 0 : Math.max(0, first - side), to = atEdge ? heights.length - 1 : Math.min(heights.length - 1, last + side)
-        normals.addUpdateRange(from * 3, (to - from + 1) * 3)
+        if (atEdge) normals.addUpdateRange(0, heights.length * 3)
+        else for (const [from, to] of stretches(moved, side)) normals.addUpdateRange(from * 3, (Math.min(heights.length, to + 1) - from) * 3)
         normals.needsUpdate = true
         for (const name of ['position', 'color']) {
             const attribute = this.geometry.getAttribute(name) as THREE.BufferAttribute
-            attribute.addUpdateRange(first * 3, (last - first + 1) * 3)
+            for (const [from, to] of stretches(moved, 0)) attribute.addUpdateRange(from * 3, (to - from + 1) * 3)
             attribute.needsUpdate = true
         }
     }
@@ -189,14 +192,25 @@ export default class Planet {
             vertexColors: true,
             shadowSide: THREE.DoubleSide, // with only the far sides, light leaks through at the edges
         })
-        // plants are mixed over the ground color, so an update only uploads one byte per vertex
+        // the state of the soil is mixed over the ground color, so an update only uploads a few bytes per vertex
         material.onBeforeCompile = (shader) => {
             shader.uniforms.uAsh = this.ash
+            shader.uniforms.uSea = { value: this.map.radius }
             shader.vertexShader = shader.vertexShader
-                .replace('void main() {', `attribute float aVegetation;\nattribute float aHeat;\nvarying float vHeat;\nuniform vec4 uAsh[${CLOUDS}];\nvoid main() {`)
+                .replace('void main() {', `attribute float aSoil;\nattribute float aMoisture;\nattribute float aHeat;\nattribute vec2 aVeins;\nattribute float aFilth;\nvarying float vHeat;\nuniform float uSea;\nuniform vec4 uAsh[${CLOUDS}];\nvoid main() {`)
                 .replace('#include <color_vertex>', `#include <color_vertex>
-                    vec3 plants = mix(vec3(0.16, 0.3, 0.05), vec3(0.03, 0.17, 0.03), aVegetation);
-                    vColor.rgb = mix(vColor.rgb, plants, smoothstep(0.03, 0.55, aVegetation));
+                    // land without rain is a desert, and rich soil is dark. Snow and bare rock stay as they are
+                    float above = smoothstep(0.02, 0.07, length(position) - uSea);
+                    float earth = above * (1.0 - smoothstep(0.25, 0.6, vColor.b));
+                    vColor.rgb = mix(vColor.rgb, vec3(0.62, 0.42, 0.2), earth * 0.75 * (1.0 - smoothstep(0.15, 0.6, aMoisture)));
+                    vColor.rgb *= mix(1.0, mix(1.15, 0.5, smoothstep(0.1, 0.95, aSoil)), earth * smoothstep(0.1, 0.6, aMoisture));
+                    // filth is a greasy brown on land, and makes the shallows murky
+                    float dirt = 0.5 + 0.5 * sin(position.x * 17.0 - position.z * 13.0) * sin(position.y * 19.0 + position.z * 11.0);
+                    vColor.rgb = mix(vColor.rgb, vec3(0.2, 0.17, 0.04), smoothstep(0.15, 0.9, aFilth) * mix(0.45, 0.85, dirt) * mix(0.35, 1.0, above));
+                    // coal and green copper ore show through in patches
+                    float speck = 0.5 + 0.5 * sin(position.x * 23.0 + position.y * 31.0) * sin(position.z * 27.0 - position.y * 19.0);
+                    vColor.rgb = mix(vColor.rgb, vec3(0.03, 0.03, 0.035), above * smoothstep(0.1, 0.8, aVeins.x) * mix(0.5, 0.95, speck));
+                    vColor.rgb = mix(vColor.rgb, vec3(0.03, 0.15, 0.08), above * smoothstep(0.1, 0.8, aVeins.y) * mix(0.45, 0.9, 1.0 - speck));
                     // fresh lava leaves black rock, and ash hangs over the land around
                     vHeat = aHeat;
                     vColor.rgb = mix(vColor.rgb, vec3(0.025, 0.02, 0.02), smoothstep(0.02, 0.3, aHeat));
@@ -211,16 +225,20 @@ export default class Planet {
         return material
     }
 
-    /** What covers the ground, per cell: plants and lava. */
-    setCover(vegetation: Uint8Array, heat: Uint8Array): void {
-        this.spread(vegetation, 'aVegetation')
+    /** What the ground is like, per cell: how rich, how damp, how hot, what lies below, and how dirty. */
+    setGround(soil: Uint8Array, moisture: Uint8Array, heat: Uint8Array, veins: Uint8Array, filth: Uint8Array): void {
+        this.spread(filth, 'aFilth')
+        this.spread(veins.map((both) => (both >> 4) * 17), 'aVeins', 0)
+        this.spread(veins.map((both) => (both & 15) * 17), 'aVeins', 1)
+        this.spread(soil, 'aSoil')
+        this.spread(moisture, 'aMoisture')
         this.spread(heat, 'aHeat')
     }
 
     /** Spreads values per cell to the vertices around. */
-    private spread(cells: Uint8Array, name: string): void {
+    private spread(cells: Uint8Array, name: string, part = 0): void {
         const attribute = this.geometry.getAttribute(name) as THREE.BufferAttribute
-        const n = this.resolution, out = attribute.array
+        const n = this.resolution, out = attribute.array, size = attribute.itemSize
         let v = 0
         for (let face = 0; face < 6; face++) {
             const base = face * n * n
@@ -228,14 +246,15 @@ export default class Planet {
                 const up = base + Math.min(b, n - 1) * n, down = base + Math.max(b - 1, 0) * n
                 for (let a = 0; a <= n; a++, v++) {
                     const right = Math.min(a, n - 1), left = Math.max(a - 1, 0)
-                    out[v] = (cells[up + right] + cells[up + left] + cells[down + right] + cells[down + left]) >> 2
+                    out[v * size + part] = (cells[up + right] + cells[up + left] + cells[down + right] + cells[down + left]) >> 2
                 }
             }
         }
         attribute.needsUpdate = true
     }
 
-    update(sunDirection: THREE.Vector3, disasters: DisasterState[]): void {
+    update(sunDirection: THREE.Vector3, disasters: DisasterState[], smog: number): void {
+        this.atmosphereMaterial.uniforms['uSmog'].value = smog
         const thickest = [...disasters].sort((a, b) => b.ash - a.ash)
         this.ash.value.forEach((cloud, i) => {
             const disaster = thickest[i]
@@ -253,4 +272,15 @@ export default class Planet {
             ;(mesh.material as THREE.Material).dispose()
         })
     }
+}
+
+/** Splits sorted vertex numbers into the few stretches that have to go to the graphics card, each `margin` wider at both ends. */
+function stretches(vertices: number[], margin: number): [number, number][] {
+    const out: [number, number][] = []
+    for (const v of vertices) {
+        const last = out[out.length - 1]
+        if (last && v - margin - last[1] < 4000) last[1] = v + margin
+        else out.push([Math.max(0, v - margin), v + margin])
+    }
+    return out
 }

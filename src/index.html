@@ -5,7 +5,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#0b0d12">
-    <title>SOLS</title>
+    <title>SOLS 2</title>
+    <meta name="description" content="A planet where everything alive is a critter: they evolve into plants, hunters, farmers and builders, and some of them work out fire and steam.">
     <link rel="stylesheet" href="./style.css">
 </head>
 
@@ -15,15 +16,16 @@
     <nav class="nav bar glass rim" aria-label="Main">
         <button id="showInfoAction" class="link">About</button>
         <button id="orbitAction" class="link" aria-pressed="false">Orbit</button>
+        <button id="showBuilder" class="link">Builder</button>
         <button id="showRestartBox" class="link">New planet</button>
     </nav>
 
     <details id="infoBox" class="panel glass rim" open>
-        <summary class="panel-title"><span id="population">Growing a planet...</span></summary>
+        <summary class="panel-title"><span><span id="day"></span><span id="population">Growing a planet...</span></span></summary>
         <div class="panel-body">
             <div class="slider">
                 <label for="speedInput">speed</label>
-                <input type="range" id="speedInput" min="0" max="8" step="0.5" value="1">
+                <input type="range" id="speedInput" min="0" max="10" step="1" value="2">
                 <span id="speedValue">1x</span>
             </div>
             <div class="info-row">
@@ -76,37 +78,50 @@
 
     <div id="basicInfo" class="dialog glass rim" role="dialog" aria-label="About">
         <div class="panel-title">
-            <span>SOLS <small>version 0.8.0</small></span>
+            <span>SOLS 2 <small>version 2.0.0</small></span>
             <button id="closeInfoAction" class="close" aria-label="Close">✕</button>
         </div>
         <div class="dialog-body">
             <h2>
                 TLDR:
             </h2>
-            <p> This is a simple organism life simulator (SOLS) on a planet. Enjoy looking at the little creatures spreading and
+            <p> This is the second simple organism life simulator (SOLS 2), on a planet. Enjoy looking at the little creatures spreading and
                 fighting 
                 over resources.</p>
             <h2>
                 What you’re looking at:
             </h2>
             <p>
-                There is a planet with procedurally generated continents, mountains and seas. A sun that provides light,
-                so plants grow (algae too, in the shallows). And of course, little colorful creatures trying to do their
-                best at living. Color shows who is related to whom. Bodies show the genes: fins mean a swimmer, spikes and a dark back mean armor, leaves on the back mean it
+                There is a planet with procedurally generated continents, mountains and seas. A sun that provides light. And
+                of course, little colorful creatures trying to do their best at living. Everything alive here is a critter, plants included:
+                there is no grass, and every tree is somebody with a family. Color shows who is related to whom. Bodies show the genes: fins mean a swimmer, spikes and a dark back mean armor, leaves on the back mean it
                 feeds on sunlight, long legs mean a runner and horns mean it hits hard. Hunters have a long muzzle and
                 amber eyes that look ahead; the others watch both sides. A red flash is an attack, a white one is getting hurt and a green one is
                 giving birth.
+            </p>
+            <p>
+                A critter with enough roots stops walking and becomes a plant, and its genes decide which. Tall ones are trees: broad
+                ones, firs where it is cold and palms where it is dry. Thick skin makes a cactus, fins make seaweed. A plant that lives off
+                the dead is a mushroom (white spots mean poison), and one that bites is a trap for whoever comes close. Dark ground is
+                rich, light ground is dry.
             </p>
             <h2>
                 Simulation rules:
             </h2>
             <p>
-                Energy comes from sunlight, plants or meat, and every critter has to pay for the body it carries. With enough
+                Energy comes from sunlight, other critters or their fruit, and every critter has to pay for the body it carries. With enough
                 energy it has offspring that copy its genes with small mutations, mixed with those of a relative if one is
                 near. That's how evolution works. When a critter dies its body stays as food for a while. Every
                 critter
                 life
                 will eventually come to an end (the difference being that they don’t pay taxes).
+            </p>
+            <p>
+                Plants need light, water and nutrients. The sun gives every area only so much (sun power), and the tall ones get more of it.
+                A plant is as much of a meal as it cost to grow. Rain falls mostly near the coast, and nutrients run out where many grow. Droppings,
+                carcasses and dead plants give them back once they have rotted, which mushrooms speed up. Grazers strip the leaves, and
+                a grown plant grows them again, but sprouts are eaten whole. Thorns, poison and height protect: only big or climbing
+                animals reach the top of a tree. Those who eat fruit carry the seeds away.
             </p>
             <p>
                 There is no perfect critter. Body genes share one budget, so being great at something means being bad at
@@ -125,6 +140,51 @@
                 Critters see each other and decide: hunt, run, fight back, join a pack, stay with the herd or keep their
                 distance. How is up to their genes.
             </p>
+            <p>
+                Stones, sticks and bones lie around, and critters with hands can pick them up, best when they walk upright and have their front legs free. A stone cracks armor, a stick reaches
+                leaves high up, and a bone makes a good club. Nobody is born knowing that. A clever one may find out by chance, and
+                others learn by watching, so a trick spreads through a herd and is lost when the herd dies out.
+                What a thing can do follows from how hard, heavy, long and tough it is, and two of them can be joined: a stone on
+                a stick cuts better and hits harder, unless its owner is too small to swing it. A broken stone gives sharp flakes, and fire turns clay into pots and ore into
+                copper. They teach each other what they know, and what was done in a house can be learned from what is left there.
+            </p>
+            <p>
+                Critters with enough brain have culture: habits that spread from one to another like genes, but by copying instead
+                of by birth. Being fierce, careful or close, sharing food, sparing plants, planting seeds. They change a little with
+                each copy, and the habits of the well fed are copied most. A painted sign shows who belongs to the same people.
+            </p>
+            <p>
+                Some of these habits change the world. Builders carry sticks and stones home and make huts, where they sleep, recover
+                and keep food for bad times. Those who walk level the ground around their homes and fill up the shallows, and
+                swimmers dig the shore away. What they build depends on what they believe in: the fierce and the careful live in forts, the
+                close in longhouses, those who save or plant have granaries, and those who dig live in the earth. A house nobody mends falls apart.
+            </p>
+            <p>
+                Clever ones may find out how to make fire. A hearth keeps wood and coal for later and turns them into warmth at night,
+                cooked food and protection, but a house without stones around it may burn down. Those who have fire start to look for
+                black coal and green copper ore in the ground, dig pits, and melt the ore into axes that do the work of a stone and
+                of a bone, better and for longer. Mines run out, and all of it is forgotten when nobody is left who knows how.
+            </p>
+            <p>
+                Copper is the start of industry. A windmill pumps water, and makes dry land around it green. A steam engine burns
+                coal, digs for more with nobody's help and melts copper, until the ground around it is empty. All that smoke stays
+                in the air, turns the sky brown and takes light from every plant on the planet, so a rich people can starve itself.
+            </p>
+            <p>
+                Where many live, filth piles up: a greasy brown on the ground. It makes them ill, wounds heal badly and fewer are
+                born, so most move somewhere cleaner. Rain and the sea wash it away. Those with a habit of cleanliness sweep it onto
+                the fields, where it does some good, and can live closer together.
+            </p>
+            <p>
+                Planters carry the seeds of the best plants home and sow them around the house. Herders drink the milk of other animals
+                instead of killing them, and chase away hunters. Neither is a given: some planets never get there.
+            </p>
+            <p>
+                Peoples remember who has hurt or robbed them. Raiders walk to the houses of others and carry home their food or fuel,
+                and those who can make fire may burn the house as well. When a grudge gets deep enough the two attack each other on
+                sight, friends join in, and whoever is outnumbered runs. Bones and copper decide a lot of it. Leave them
+                alone for a few minutes and they forget.
+            </p>
             <h2>
                 What you can do:
             </h2>
@@ -137,7 +197,7 @@
                 goes on to another of its species.
             </p>
             <p>
-                Or interfere. Start with 0 organisms and spawn them yourself, set off a volcano, drop a meteorite, or use the brushes to raise, lower, smooth and level the
+                Or interfere. Make your own critter in the builder: every gene has a slider, and more than half of roots makes it a plant. Start with 0 animals and plants and spawn them yourself, set off a volcano, drop a meteorite, or use the brushes to raise, lower, smooth and level the
                 ground. New land, new seas and mountain ranges change who can live where.
             </p>
             <h2>
@@ -163,6 +223,24 @@
                 months
                 later.
             </p>
+        </div>
+    </div>
+
+    <div id="builderBox" class="dialog glass rim" role="dialog" aria-label="Critter builder" hidden>
+        <div class="panel-title">
+            <span id="designName">Builder</span>
+            <button id="closeBuilderAction" class="close" aria-label="Close">✕</button>
+        </div>
+        <div class="builder">
+            <div class="builder-view">
+                <canvas id="designCanvas" aria-label="Your critter. Drag to turn it"></canvas>
+                <p id="designText" role="status"></p>
+            </div>
+            <div id="designGenes" class="builder-genes"></div>
+        </div>
+        <div class="dialog-actions">
+            <button id="randomDesignAction" class="pill">Random</button>
+            <button id="spawnDesignAction" class="pill">Spawn</button>
         </div>
     </div>
 
