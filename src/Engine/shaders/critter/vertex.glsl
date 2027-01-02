@@ -1,9 +1,12 @@
-// The geometry holds every part a critter can have. Here each critter gets its own body:
-// traits decide which parts grow and how big, and the pose comes from what it is doing.
+// The geometry is one closed skin, with every part a critter can have. Here each critter gets its own body: traits decide
+// which parts grow and how big, and the pose comes from what it is doing. Every corner hangs on one or two bones
+// (see critter-geometry.ts). Each of them is posed on its own, and mixing them makes the joints bend.
 
-attribute float aPart;
-attribute float aSide;    // -1 left, 1 right; a running number for leaves and spikes
-attribute vec3 aBase;     // where on the body it grows
+attribute vec4 aFirst;    // place in the space of a bone, and which one
+attribute vec4 aSecond;
+attribute vec2 aWeights;  // how much each of them counts. Fins, leaves and spikes are added to the skin they grow on
+attribute vec4 aTissue;   // how much head, limb, horn and leaf this is
+attribute vec4 aBare;     // the normal without the growth that is here or next to it, and which one that is
 
 attribute vec4 aPrevious; // position, hop phase advanced since the previous snapshot
 attribute vec4 aCurrent;  // position, radius
@@ -21,19 +24,16 @@ uniform vec3 uEye;         // the viewer, also while the shadows are drawn
 
 varying vec3 vNormal;
 varying vec3 vWorld;
-varying vec3 vLocal;
-varying vec3 vColor;
-varying vec4 vTraits;
-varying vec3 vGaze;       // eyes: where the pupil is
-varying float vLid;       // eyes: 0 open, 1 shut
-varying float vPart;
-varying float vWorn;
-varying float vCorpse;   // 0 alive, 1 just died, 2 nothing but bones
-varying float vSelected;
-varying float vEffect;
-varying float vSick;
-varying float vPattern;
-varying float vSign;
+varying vec3 vRest;       // where it is on an average critter, for the patterns. For things, the place on the thing
+varying vec3 vFace;       // where it is on the head, in head radii
+varying vec4 vTissue;     // how much head, limb, horn and leaf this is
+flat varying vec3 vColor;
+flat varying vec4 vTraits;
+flat varying vec4 vState; // 0 alive, 1 just died, 2 nothing but bones; selected; what just happened; sick
+flat varying vec4 vMarks; // individual number, sign, what it wears, which thing this is or 0 for skin
+flat varying vec4 vFaceX; // the head's own axes, and how far the lids are shut
+flat varying vec4 vFaceY; // and how big the eyes are
+flat varying vec2 vEyes;  // how far they look to the side, and where they glance
 
 #ifndef SHADOW_PASS
 #include <common>
@@ -53,117 +53,94 @@ float armAngle(float side, float rear, float full, float strike, float stride) {
     return rear - (side > 0.0 ? mix(0.5, 1.15, full) - strike : 0.5) - 0.25 * stride * side;
 }
 
-void main() {
-    float state = aColor.w;
-    float water = bit(state, 1.0);
-    float corpse = bit(state, 2.0);
-    float asleep = bit(state, 8.0);
-    float alive = 1.0 - corpse;
+// The critter's shape and pose, shared by all its bones.
+float swim, diet, attack, baby, fat, own, feeding, moving, hop, stride, land, asleep, corpse, alive, water, climbing, walking, leafy, spiky;
+float legLength, rear, full, strike, headSize, slim, crouch, held, haft, head, worn, eyeSize, eyeAngle;
+vec3 body, skull;
+mat3 pose, sit;
 
-    float swim = smoothstep(0.22, 0.7, aTraits.x);
-    float armor = aTraits.y;
-    float diet = aTraits.z;
-    float leafy = smoothstep(0.08, 0.45, aTraits.w);
-    float walking = aBody.x, climbing = aBody.y, attack = aBody.z, vision = aBody.w;
-    float baby = 1.0 - smoothstep(0.4, 1.0, aLook.x);
-    float fat = aLook.y;
-    float own = aLook.z * 40.0;
-    float feeding = max(step(1.5, aLook.w) * step(aLook.w, 2.5), step(3.5, aLook.w) * step(aLook.w, 4.5)) * alive;
+const float REST_LEAN = 0.12; // of the legs, see rest() in critter-geometry.ts
 
-    float moving = smoothstep(0.02, 0.2, aPrevious.w) * alive;
-    float phase = aHeading.w - aPrevious.w * (1.0 - uBlend);
-    float hop = abs(sin(phase));
-    float stride = cos(phase * 2.0) * moving;
-    float land = (1.0 - water) * alive;
-    float breath = sin(uTime * mix(2.6, 1.3, asleep) + own) * alive;
+// How much there is of something that not everybody has.
+float grown(int bone) {
+    if (bone == 7 || bone == 8) return (1.0 - 0.85 * swim) * (1.0 - 0.45 * diet);
+    if (bone == 9 || bone == 10) return smoothstep(0.25, 0.8, attack);
+    if (bone == 11 || bone == 12) return swim;
+    if (bone == 13) return leafy;
+    if (bone == 14) return spiky;
+    return 1.0;
+}
 
-    // Proportions, in body radii. Swimmers are long and low, the well fed are round.
-    vec3 body = vec3(0.6 + 0.16 * fat, 0.58 + 0.14 * fat, 0.95 + 0.4 * swim - 0.1 * baby);
-    body.xy *= 1.0 + 0.03 * breath;
-    float legLength = (0.42 + 0.5 * walking) * (1.0 - 0.55 * swim) * (1.0 - 0.3 * baby);
-    float crouch = asleep * (1.0 - water) * 0.75;
-    // Hands are front legs that have better things to do than walk. On all fours one of them is lifted to hold something.
-    float code = floor(aHands.w + 0.01);
-    float worn = floor(code / 256.0 + 0.001), held = code - worn * 256.0;
-    float full = step(0.5, held);
-    // see materials.ts
-    float haft = floor(held / 16.0 + 0.01), head = held - haft * 16.0;
-    float rear = 0.95 * smoothstep(0.08, 0.9, aHands.z) * land * (1.0 - asleep) * (1.0 - 0.6 * feeding);
-    float strike = step(0.25, aHands.w - code) * full * sin(uTime * 14.0) * 0.6;
-    float headSize = 0.5 + 0.13 * baby + 0.07 * diet + 0.1 * aHands.y;
+vec3 onBody(vec3 p) {
+    // narrow at the hips, deep at the chest
+    p.xy *= 1.0 - slim * (1.0 - smoothstep(-1.0, 0.3, p.z));
+    p.y += 0.1 * p.z;
+    return p * body;
+}
 
-    // the body is narrow at the hips, and what grows on it has to follow
-    float slim = 0.28 + 0.25 * swim;
-    vec3 base = aBase;
-    base.xy *= 1.0 - slim * (1.0 - smoothstep(-1.0, 0.3, base.z));
-    base.y += 0.1 * base.z;
+// sitting up, everything but the hind legs turns around the hips
+vec3 sitUp(vec3 p) {
+    vec3 hips = vec3(0.0, -body.y * 0.35, -body.z * 0.5);
+    return sit * (p - hips) + hips;
+}
 
-    int part = int(aPart + 0.5);
-    vec3 p = position;
-    vec3 n = normal;
-    float grow = 1.0; // 0 leaves the part out
-    vGaze = vec3(0.0, 0.0, 1.0);
-    vLid = 0.0;
-    float along = 0.0;        // legs, tail, leaves: 0 at the joint, 1 at the tip
+vec3 onHead(vec3 p, vec3 neck) {
+    return sitUp(pose * p + neck);
+}
 
-    if (part == 0) {
-        // narrow at the hips, deep at the chest
-        float hips = 1.0 - smoothstep(-1.0, 0.3, p.z);
-        p.xy *= 1.0 - slim * hips;
-        p.y += 0.1 * p.z;
-        p *= body;
-        n = normalize(n / body + vec3(0.0, 0.0, -0.25 * hips));
-    } else if (part <= 4) {
-        // everything on the head is posed on the head first, then moves with it
-        vec3 shape = headSize * vec3(0.95, 0.88, 1.0);
-        if (part == 1) {
-            // meat eaters have a longer, narrower muzzle
-            float muzzle = smoothstep(0.1, 1.0, p.z);
-            p.xy *= 1.0 - (0.12 + 0.3 * diet) * muzzle;
-            p.y -= 0.16 * muzzle;
-            p.z *= 1.0 + (0.12 + 0.4 * diet) * muzzle;
-            p *= shape;
-        } else if (part == 2) {
-            // hunters look ahead, the hunted look around
-            float angle = mix(1.05, 0.52, diet);
-            vec3 socket = normalize(vec3(sin(angle) * aSide, 0.42, cos(angle)));
-            float size = headSize * (0.13 + 0.1 * vision) * (1.0 + 0.35 * baby);
-            p = socket * shape * vec3(0.93, 0.95, 0.95) + p * size;
-            vGaze = normalize(socket * vec3(1.0, 0.35, 1.0) + vec3(0.12 * sin(uTime * 0.9 + own), 0.0, 0.45));
-            // a quick blink every few seconds, each in its own time
-            float blink = smoothstep(0.97, 0.99, sin(uTime * (0.9 + 0.4 * aLook.z) + own * 3.0));
-            vLid = max(max(asleep, corpse), max(blink, 0.18 * smoothstep(0.5, 0.6, diet)));
-        } else if (part == 3) {
-            along = p.y;
-            float size = (1.0 - 0.85 * swim) * (1.0 - 0.45 * diet);
-            p = vec3(p.x * 0.17, p.y * 0.62, p.z * 0.08) * (0.35 + 0.65 * size);
-            n = normalize(n * vec3(1.0, 0.3, 2.0));
-            float twitch = 0.12 * sin(uTime * 1.7 + own + aSide) + 0.5 * moving * hop + 0.5 * asleep;
-            mat3 lean = turnZ(-aSide * (0.4 + 0.5 * diet)) * turnX(-0.25 - twitch);
-            p = lean * p + shape * vec3(0.5 * aSide, 0.72, -0.25);
-            n = lean * n;
-            grow = step(0.12, size);
-        } else {
-            along = p.y;
-            float size = smoothstep(0.25, 0.8, attack);
-            p = vec3(p.x * 0.11, p.y * 0.65, p.z * 0.11) * size;
-            p.z += p.y * p.y * 0.7;
-            mat3 lean = turnZ(-aSide * 0.45) * turnX(0.55);
-            p = lean * p + shape * vec3(0.42 * aSide, 0.78, 0.15);
-            n = lean * n;
-            grow = step(0.05, size);
-        }
-        // nose to the ground when eating, looking around when idle
-        float nod = feeding * land * (0.75 + 0.18 * sin(uTime * 7.0 + own)) + asleep * 0.35 - 0.12 * stride * land;
-        float look = (1.0 - moving) * (1.0 - asleep) * (1.0 - feeding) * alive * 0.45 * sin(uTime * 0.6 + own) * sin(uTime * 0.23 + own * 2.0);
-        // the head stays level when the body sits up
-        mat3 pose = turnX(rear) * turnY(look) * turnX(nod);
-        p = pose * p;
-        n = pose * n;
-        p += vec3(0.0, mix(0.42, 0.12, swim) - nod * 0.35, body.z * 0.86 + 0.12 + nod * 0.1);
-    } else if (part == 5) {
-        along = -p.y;
-        float front = aBase.z;
+vec3 onTail(vec3 p) {
+    float t = -p.z, size = 0.55 + 0.45 * walking + 0.35 * swim;
+    p = vec3(p.xy * mix(0.17, 0.27, swim), p.z * size);
+    p.y += (1.0 - swim) * (0.75 * t * t - 0.5 * corpse * t) * size;
+    p.x += sin(uTime * 3.2 + own - t * 2.0) * 0.22 * t * t * alive * (1.0 - 0.7 * asleep) * (1.0 - swim);
+    // it starts inside the hips, and keeps level when they turn
+    return sitUp(turnX(rear) * p + vec3(0.0, 0.03 - 0.1 * (1.0 - swim), -body.z * 0.88));
+}
+
+// The head before it is scaled and turned: meat eaters have a longer, narrower muzzle.
+vec3 muzzled(vec3 p) {
+    float muzzle = smoothstep(0.1, 1.0, p.z);
+    p.xy *= 1.0 - (0.12 + 0.3 * diet) * muzzle;
+    p.y -= 0.16 * muzzle;
+    p.z *= 1.0 + (0.12 + 0.4 * diet) * muzzle;
+    return p;
+}
+
+// Which of the things in the model it has in its paw, by number: 1 stone, 2 stick, 3 bone, 6 blade. Coal (4) and ore (5)
+// are lumps like a stone, and copper (6) sits on a stick. Two things joined: the head sits on top of the other one.
+bool isTop(float slot) {
+    // a bronze axe (14) looks like one of copper, but for the colour
+    if (abs(head - 14.0) < 0.5) return slot == 6.0;
+    return (head > 3.5 && head < 5.5) || head > 6.5 ? slot == 1.0 : slot == head;
+}
+
+bool isHaft(float slot) {
+    if (haft < 0.5 && slot == 2.0 && (abs(head - 6.0) < 0.5 || abs(head - 14.0) < 0.5)) return true;
+    return slot == haft || (slot == 1.0 && ((haft > 3.5 && haft < 5.5) || haft > 6.5));
+}
+
+// Poses one bone. `n` is turned along with it. The back fin, leaves and spikes come back as what they add to the skin.
+// `face` is where it is on the head, for the patterns there.
+vec3 place(vec4 joint, vec3 neck, inout vec3 n, out vec3 face) {
+    vec3 p = joint.xyz;
+    int bone = int(joint.w + 0.01);
+    face = vec3(0.0);
+    if (bone == 0) {
+        face = (p * vec3(0.68, 0.66, 0.95) - vec3(0.0, 0.42, 0.94)) / headSize;
+        n = sit * (n / (body / vec3(0.68, 0.66, 0.95)));
+        return sitUp(onBody(p));
+    }
+    if (bone == 1) {
+        face = p = muzzled(p);
+        // the eyes bulge a little
+        vec3 socket = normalize(vec3(sin(eyeAngle) * sign(p.x), 0.42, cos(eyeAngle)));
+        float off = distance(p, muzzled(socket)) / eyeSize;
+        p += socket * eyeSize * 0.3 * max(0.0, 1.0 - off * off);
+        n = sit * pose * n;
+        return onHead(p * skull, neck);
+    }
+    if (bone < 6) {
+        float side = bone == 2 || bone == 4 ? -1.0 : 1.0, front = bone < 4 ? -1.0 : 1.0;
         // good climbers have big feet, swimmers have flippers
         float thick = 0.13 + 0.05 * climbing + 0.03 * fat;
         p.xz *= thick * (1.0 + 0.5 * climbing * smoothstep(0.7, 1.0, -p.y));
@@ -172,66 +149,134 @@ void main() {
         float swing = front * stride * 0.75 * land + water * swim * 0.5 * sin(uTime * 5.0 + own + front);
         // in the air the legs are tucked in, asleep they are folded away
         float tuck = land * moving * hop * 0.35 + crouch * 1.2 * -front + corpse * 0.3 * front;
-        float arm = front > 0.0 ? max(smoothstep(0.0, 0.3, rear), full * step(0.0, aSide)) : 0.0;
+        float arm = front > 0.0 ? max(smoothstep(0.0, 0.3, rear), full * step(0.0, side)) : 0.0;
         p.xz *= 1.0 - 0.25 * arm;
         p.y *= 1.0 - 0.1 * arm;
-        mat3 hip = turnX(mix(swing + tuck * front, armAngle(aSide, rear, full, strike, stride), arm)) * turnZ(aSide * (0.12 + 0.9 * swim));
-        p = hip * p + vec3(aSide * body.x * 0.62, -body.y * 0.35, front * body.z * 0.5);
-        n = hip * n;
-    } else if (part == 6) {
-        along = -p.z;
-        float t = along;
-        float size = 0.55 + 0.45 * walking + 0.35 * swim;
-        p = vec3(p.xy * mix(0.17, 0.27, swim), p.z * size);
-        p.y += (1.0 - swim) * (0.75 * t * t - 0.5 * corpse * t) * size;
-        p.x += sin(uTime * 3.2 + own - t * 2.0) * 0.22 * t * t * alive * (1.0 - 0.7 * asleep) * (1.0 - swim);
-        p = turnX(rear) * p + vec3(0.0, 0.03 - 0.1 * (1.0 - swim), -body.z * 0.88);
-        n = turnX(rear) * n;
-    } else if (part == 7) {
-        grow = step(0.05, swim);
-        p *= swim * (aBase.z < -0.5 ? 0.85 : 0.75);
-        p += aBase.z < -0.5 ? vec3(0.0, 0.03, -body.z * 0.88 - (0.7 + 0.45 * walking)) : vec3(0.0, body.y * 0.93, 0.0);
-    } else if (part == 8) {
-        grow = step(0.03, leafy);
-        along = length(p);
+        mat3 hip = turnX(mix(swing + tuck * front, armAngle(side, rear, full, strike, stride), arm)) * turnZ(side * (0.12 + 0.9 * swim));
+        p = hip * p + vec3(side * body.x * 0.62, -body.y * 0.35, front * body.z * 0.5);
+        n = hip * turnZ(-side * REST_LEAN) * n;
+        if (front < 0.0) return p;
+        n = sit * n;
+        return sitUp(p);
+    }
+    if (bone == 6) return onTail(p);
+    if (bone < 11) {
+        bool ear = bone < 9;
+        float side = bone == 7 || bone == 9 ? -1.0 : 1.0, size = grown(bone);
+        mat3 lean;
+        if (ear) {
+            p = vec3(p.x * 0.17, p.y * 0.62, p.z * 0.08) * (0.35 + 0.65 * size) * step(0.12, size);
+            float twitch = 0.12 * sin(uTime * 1.7 + own + side) + 0.5 * moving * hop + 0.5 * asleep;
+            lean = turnZ(-side * (0.4 + 0.5 * diet)) * turnX(-0.25 - twitch);
+        } else {
+            p = vec3(p.x * 0.11, p.y * 0.65, p.z * 0.11 + p.y * p.y * 0.7) * size;
+            lean = turnZ(-side * 0.45) * turnX(0.55);
+        }
+        n = sit * pose * n;
+        p = lean * p + skull * (ear ? vec3(0.5 * side, 0.72, -0.25) : vec3(0.42 * side, 0.78, 0.15));
+        face = p / skull;
+        return onHead(p, neck);
+    }
+    if (bone == 11) return onTail(vec3(0.0, 0.0, -1.0)) + p * swim * 0.85;
+    if (bone == 12) { n = sit * n; return sit * p * swim * 0.75; }
+    if (bone == 13) {
         // leaves turn to the sun by day and fold at night
-        float size = leafy * 0.95 * (1.0 - 0.45 * baby);
+        float along = length(p), number = fract(joint.w) * 16.0;
         vec3 fold = vec3(p.x * 0.6, p.y * 0.4, p.z - 0.5 * along);
-        p = mix(p, fold, asleep * 0.8) * size;
-        p.xz += along * along * 0.09 * vec2(sin(uTime * 1.8 + aSide + own), cos(uTime * 1.5 + aSide)) * alive;
-        p += base * body * 0.96;
-    } else if (part == 10) {
+        p = mix(p, fold, asleep * 0.8) * leafy * 0.95 * (1.0 - 0.45 * baby);
+        p.xz += along * along * 0.09 * leafy * vec2(sin(uTime * 1.8 + number + own), cos(uTime * 1.5 + number)) * alive;
+        n = sit * n;
+        return sit * p;
+    }
+    if (bone == 14) { n = sit * n; return sit * p * 0.38 * spiky; }
+    // what follows is not part of the body
+    if (bone == 20) {
         // a basket on the back
-        grow = step(1.5, worn);
-        p = p * vec3(0.85, 0.8, 0.85) + vec3(0.0, body.y * 0.75, -body.z * 0.25);
-    } else if (part >= 11) {
-        // what it holds stands upright in its right front paw
-        // coal (4) and ore (5) are lumps like a stone (1), and copper (6) sits on a stick (2)
-        // two things joined: the head sits on top of the other one
-        float slot = float(part) - 10.0;
-        bool lump = (head > 3.5 && head < 5.5) || head > 6.5, onHead = lump ? slot == 1.0 : slot == head, onHaft = slot == haft || (slot == 1.0 && ((haft > 3.5 && haft < 5.5) || haft > 6.5));
-        if (abs(head - 6.0) < 0.5 && haft < 0.5 && slot == 2.0) onHaft = true;
-        // a bronze axe looks like one of copper, but for the colour
-        if (abs(head - 14.0) < 0.5) { lump = false; onHead = slot == 6.0; if (haft < 0.5 && slot == 2.0) onHaft = true; }
-        grow = onHead || onHaft ? 1.0 : 0.0;
-        float size = part == 11 ? (abs(head - 8.0) < 0.5 ? 0.5 : 0.75) : part == 13 ? 1.15 : 1.5;
-        mat3 tilt = turnX(rear + 0.35 + strike);
-        vec3 top = onHead && haft > 0.5 && slot < 4.0 ? vec3(0.0, haft > 1.5 && haft < 3.5 ? 1.2 : 0.35, 0.0) : vec3(0.0);
-        p = tilt * ((p - vec3(0.0, 0.2, 0.0)) * size + top);
-        n = tilt * n;
-        p += turnX(armAngle(1.0, rear, full, strike, stride)) * turnZ(0.12) * vec3(0.0, -legLength * 0.9, 0.0)
-            + vec3(body.x * 0.62, -body.y * 0.35, body.z * 0.5);
-    } else {
-        grow = step(0.12, armor);
-        float size = smoothstep(0.1, 0.65, armor);
-        p = p * vec3(0.17, 0.42, 0.17) * size + base * body * 0.97;
+        n = sit * n;
+        return sitUp(p * vec3(0.85, 0.8, 0.85) + vec3(0.0, body.y * 0.75, -body.z * 0.25));
+    }
+    // what it holds stands upright in its right front paw
+    float slot = float(bone) - 20.0;
+    bool atTop = isTop(slot);
+    float size = bone == 21 ? (abs(head - 8.0) < 0.5 ? 0.5 : 0.75) : bone == 23 ? 1.15 : 1.5;
+    mat3 tilt = turnX(rear + 0.35 + strike);
+    vec3 top = atTop && haft > 0.5 && slot < 4.0 ? vec3(0.0, haft > 1.5 && haft < 3.5 ? 1.2 : 0.35, 0.0) : vec3(0.0);
+    p = tilt * ((p - vec3(0.0, 0.2, 0.0)) * size + top);
+    n = sit * tilt * n;
+    return sitUp(p + turnX(armAngle(1.0, rear, full, strike, stride)) * turnZ(0.12) * vec3(0.0, -legLength * 0.9, 0.0)
+        + vec3(body.x * 0.62, -body.y * 0.35, body.z * 0.5));
+}
+
+void main() {
+    // Hands are front legs that have better things to do than walk. On all fours one of them is lifted to hold something.
+    float code = floor(aHands.w + 0.01);
+    worn = floor(code / 256.0 + 0.001);
+    held = code - worn * 256.0;
+    full = step(0.5, held);
+    // see materials.ts
+    haft = floor(held / 16.0 + 0.01);
+    head = held - haft * 16.0;
+    if (aFirst.w > 19.5) {
+        // most have nothing in their paws or on their backs: no need to work out where it would be
+        float slot = aFirst.w - 20.0;
+        if (slot < 0.5 ? worn < 1.5 : !isTop(slot) && !isHaft(slot)) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
     }
 
-    // sitting up, everything but the hind legs turns around the hips
-    if (part != 5 || aBase.z > 0.0) {
-        vec3 hips = vec3(0.0, -body.y * 0.35, -body.z * 0.5);
-        p = turnX(-rear) * (p - hips) + hips;
-        n = turnX(-rear) * n;
+    float state = aColor.w;
+    water = bit(state, 1.0);
+    corpse = bit(state, 2.0);
+    asleep = bit(state, 8.0);
+    alive = 1.0 - corpse;
+
+    swim = smoothstep(0.22, 0.7, aTraits.x);
+    diet = aTraits.z;
+    leafy = smoothstep(0.08, 0.45, aTraits.w);
+    spiky = smoothstep(0.1, 0.65, aTraits.y);
+    walking = aBody.x; climbing = aBody.y; attack = aBody.z;
+    baby = 1.0 - smoothstep(0.4, 1.0, aLook.x);
+    fat = aLook.y;
+    own = aLook.z * 40.0;
+    feeding = max(step(1.5, aLook.w) * step(aLook.w, 2.5), step(3.5, aLook.w) * step(aLook.w, 4.5)) * alive;
+
+    moving = smoothstep(0.02, 0.2, aPrevious.w) * alive;
+    float phase = aHeading.w - aPrevious.w * (1.0 - uBlend);
+    hop = abs(sin(phase));
+    stride = cos(phase * 2.0) * moving;
+    land = (1.0 - water) * alive;
+    float breath = sin(uTime * mix(2.6, 1.3, asleep) + own) * alive;
+
+    // Proportions, in body radii. Swimmers are long and low, the well fed are round.
+    body = vec3(0.6 + 0.16 * fat, 0.58 + 0.14 * fat, 0.95 + 0.4 * swim - 0.1 * baby);
+    body.xy *= 1.0 + 0.03 * breath;
+    slim = 0.28 + 0.25 * swim;
+    legLength = (0.42 + 0.5 * walking) * (1.0 - 0.55 * swim) * (1.0 - 0.3 * baby);
+    crouch = asleep * (1.0 - water) * 0.75;
+    rear = 0.95 * smoothstep(0.08, 0.9, aHands.z) * land * (1.0 - asleep) * (1.0 - 0.6 * feeding);
+    sit = turnX(-rear);
+    strike = step(0.25, aHands.w - code) * full * sin(uTime * 14.0) * 0.6;
+    headSize = 0.5 + 0.13 * baby + 0.07 * diet + 0.1 * aHands.y;
+    skull = headSize * vec3(0.95, 0.88, 1.0);
+    // hunters look ahead, the hunted look around
+    eyeAngle = mix(1.05, 0.52, diet);
+    eyeSize = (0.15 + 0.1 * aBody.w) * (1.0 + 0.35 * baby);
+
+    // nose to the ground when eating, looking around when idle
+    float nod = feeding * land * (0.75 + 0.18 * sin(uTime * 7.0 + own)) + asleep * 0.35 - 0.12 * stride * land;
+    float look = (1.0 - moving) * (1.0 - asleep) * (1.0 - feeding) * alive * 0.45 * sin(uTime * 0.6 + own) * sin(uTime * 0.23 + own * 2.0);
+    // the head stays level when the body sits up
+    pose = turnX(rear) * turnY(look) * turnX(nod);
+    vec3 neck = vec3(0.0, mix(0.42, 0.12, swim) - nod * 0.35, body.z * 0.86 + 0.12 + nod * 0.1);
+
+    // the growth that is here or next to it, and how much of it there is
+    int growth = int(aBare.w + 0.01);
+    float amount = grown(growth);
+    vec3 start = normalize(mix(aBare.xyz, normal, amount) + 1e-5), n = start;
+    vec3 p = place(aFirst, neck, n, vFace);
+    if (aWeights.y > 0.0) {
+        vec3 m = start, face;
+        p = p * aWeights.x + place(aSecond, neck, m, face) * aWeights.y;
+        n = n * aWeights.x + m * aWeights.y;
+        vFace = vFace * aWeights.x + face * aWeights.y;
     }
 
     // the whole spine swings when swimming
@@ -258,7 +303,7 @@ void main() {
     p.y += height;
     vec3 ground = mix(aPrevious.xyz, aCurrent.xyz, uBlend);
     // from orbit they are drawn a little bigger, or they would hardly be seen
-    p *= grow * (0.92 + 0.5 * smoothstep(8.0, 35.0, distance(uEye, ground)));
+    p *= (0.92 + 0.5 * smoothstep(8.0, 35.0, distance(uEye, ground)));
 
     vec3 up = normalize(ground);
     vec3 forward = aHeading.xyz - up * dot(aHeading.xyz, up);
@@ -268,17 +313,28 @@ void main() {
 
     vNormal = right * n.x + up * n.y + forward * n.z;
     vWorld = world;
-    vLocal = position;
+    vRest = position;
+    vTissue = aTissue;
+    if (growth > 0 && amount < 0.06) {
+        // what it does not have leaves no mark
+        if (growth < 11) vTissue = vec4(aTissue.x + aTissue.y + aTissue.z, 0.0, 0.0, 0.0);
+        else vTissue.yzw = vec3(0.0);
+    }
     vColor = aColor.rgb;
     vTraits = aTraits;
-    vPart = part == 11 && ((head > 3.5 && head < 5.5) || head > 6.5) ? head + 10.0 : part == 16 && head > 13.5 ? 24.0 : aPart;
-    vWorn = worn;
-    vCorpse = corpse * (2.0 - aLook.y);
-    vSelected = bit(state, 4.0);
-    vSick = bit(state, 16.0);
-    vEffect = floor(state / 32.0);
-    vPattern = aLook.z;
-    vSign = aHands.x;
+    float thing = aFirst.w > 19.5 ? aFirst.w - 10.0 : 0.0;
+    if (thing == 11.0 && ((head > 3.5 && head < 5.5) || head > 6.5)) thing = head + 10.0;
+    if (thing == 16.0 && head > 13.5) thing = 24.0;
+    vMarks = vec4(aLook.z, aHands.x, worn, thing);
+    vState = vec4(corpse * (2.0 - aLook.y), bit(state, 4.0), floor(state / 32.0), bit(state, 16.0));
+    // a quick blink every few seconds, each in its own time
+    float blink = smoothstep(0.97, 0.99, sin(uTime * (0.9 + 0.4 * aLook.z) + own * 3.0));
+    float lid = max(max(asleep, corpse), max(blink, 0.18 * smoothstep(0.5, 0.6, diet)));
+    vec3 faceX = sit * pose * vec3(1.0, 0.0, 0.0), faceY = sit * pose * vec3(0.0, 1.0, 0.0);
+    if (corpse > 0.5) { faceX = turnZ(2.85) * faceX; faceY = turnZ(2.85) * faceY; }
+    vFaceX = vec4(right * faceX.x + up * faceX.y + forward * faceX.z, lid);
+    vFaceY = vec4(right * faceY.x + up * faceY.y + forward * faceY.z, eyeSize);
+    vEyes = vec2(eyeAngle, 0.12 * sin(uTime * 0.9 + own));
     gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
 
 #ifndef SHADOW_PASS

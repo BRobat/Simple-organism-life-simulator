@@ -43,7 +43,8 @@ The page only draws the snapshots it receives.
 Animals (`World/critters.ts`) and plants (`World/plants.ts`) are two instanced draw calls each (`World/crowd.ts`): a detailed
 model near the camera and a simple one far away. Plants work the same way as what follows, with `World/plant-geometry.ts` and
 `shaders/plant`; since they stand still, their snapshots only come four times per second.
-Both contain every body part a critter can have (`World/critter-geometry.ts`), and `shaders/critter/vertex.glsl` shapes and
+Both are one closed skin with every body part a critter can have, modelled as a coarse cage and rounded off
+(`World/critter-geometry.ts`, `World/skin.ts`), and `shaders/critter/vertex.glsl` shapes and
 poses them from the traits (`Simulation/body.ts`). They walk continuously; the hopping is only an animation there.
 
 The builder (`World/preview.ts`) draws one critter with the same code, from genes set by hand.

@@ -9,7 +9,7 @@ import shadowShader from '../shaders/critter/shadow.glsl'
 const ATTRIBUTES = ['aPrevious', 'aCurrent', 'aHeading', 'aColor', 'aTraits', 'aBody', 'aLook', 'aHands']
 
 /** Most detailed critters at once, so that zooming into a crowd stays fast. */
-const MAX_DETAILED = 1500
+const MAX_DETAILED = 1000
 
 /** Draws all animals and their corpses, and moves them smoothly from one snapshot to the next. */
 export default class Critters {
