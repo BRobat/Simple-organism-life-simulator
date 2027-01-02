@@ -78,7 +78,7 @@ export function round({ corners, faces }: Skin): Skin {
 }
 
 /** Joins two loops of equally many corners with a band of faces, which are returned. */
-export function band(skin: Skin, from: number[], to: number[]): number[][] {
+export function band(skin: Pick<Skin, 'faces'>, from: number[], to: number[]): number[][] {
     const faces = from.map((a, i) => {
         const next = (i + 1) % from.length
         return [a, from[next], to[next], to[i]]
@@ -92,7 +92,7 @@ export function ring(skin: Skin, bone: number, places: Vec[]): number[] {
 }
 
 /** Takes a face out, for something to grow from the hole. */
-export function open(skin: Skin, face: number[]): number[] {
+export function open(skin: Pick<Skin, 'faces'>, face: number[]): number[] {
     skin.faces.splice(skin.faces.indexOf(face), 1)
     return face
 }

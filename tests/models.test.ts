@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FAR, NEAR, createCritterGeometry, createSkin } from '../src/Engine/World/critter-geometry.ts'
-import type { Skin } from '../src/Engine/World/skin.ts'
+import * as plants from '../src/Engine/World/plant-geometry.ts'
 
 /** Every edge runs once in each direction, and one can get from any face to any other. */
-function assertOnePiece({ corners, faces }: Skin): void {
+function assertOnePiece({ corners, faces }: { corners: unknown[], faces: number[][] }): void {
     const edges = new Set<string>(), group = corners.map((_, c) => c)
     const find = (c: number): number => group[c] === c ? c : group[c] = find(group[c])
     for (const face of faces) {
@@ -35,4 +35,9 @@ test('a critter hardly needs more than the two bones per corner that the shader 
             assert.ok(geometry.getAttribute(name).array.every(Number.isFinite), name)
         }
     }
+})
+
+test('a plant is one closed skin, near by and far away', () => {
+    assertOnePiece(plants.createPlantSkin(plants.NEAR))
+    assertOnePiece(plants.createPlantSkin(plants.FAR))
 })
