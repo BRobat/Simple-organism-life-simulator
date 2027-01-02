@@ -9,7 +9,7 @@ import { ALL_SKILLS, Item, Items, SKILLS, Skill, Use } from './items.ts';
 import { ALL_KINDS, BURNS, EDGE, KINDS, LENGTH, RAW, TOUGH, blow, fired, haftOf, headOf, isJoined, isMetal, join, remains, struck, worked } from './materials.ts';
 import { CRAFT_COUNT, Craft, apprentice, exercise } from './crafts.ts';
 import { FOOD, SHELF, offer, price, put, space } from './trade.ts';
-import { HOUSES, MAX_FUEL, MAX_POTS, MAX_STONE, MAX_WOOD, Machine, Structures, houseFor } from './structures.ts';
+import { HOUSES, MAX_FUEL, MAX_POTS, MAX_STONE, MAX_WOOD, Machine, QUALITIES, Structures, houseFor } from './structures.ts';
 import { Noise } from './noise.ts';
 import { Random } from './random.ts';
 import { Terrain } from './terrain.ts';
@@ -100,6 +100,7 @@ const MUSHROOM_ROOM = 0.18;   // the same for mushrooms
 const ELBOW_ROOM = 0.185;     // no seed sprouts closer than this to another plant, and further from wide ones
 const GROWTH_COST = 50;        // energy for each unit of mass
 const RIPENING = 0.0012;       // share of the full fruit
+const SEEDLING = 0.05;         // room a carried seed needs beside a house
 const SEED_SIZE = 0.2;         // of a grown plant
 const SEED_RESERVE = 0.25;     // share of a grown plant's reserves
 const SEED_LIFE = 700;         // ticks an animal carries a seed for, at most
@@ -185,6 +186,8 @@ const BURN = 0.008;            // per tick
 const DEN_CHANCE = 0.03;       // chance per look around to settle down in a den
 const DEN_SPACING = 0.4;
 const DEN_COST = 0.05;         // share of its energy
+const CLEARING = 0.1;          // work to clear a plant away, as a share of what it took to grow
+const CLEARS = 0.15;           // share of its energy somebody puts into that before it looks for another place
 const LEAVES_HOME = 0.0007;    // chance per look around
 const CONVINCES = 0.03;        // chance per look around in a good house to start to like building
 const TIRES = 0.9993;          // share of a good rest that is left after a tick: half of it lasts for half a minute
@@ -644,6 +647,7 @@ export class Simulation {
             const spread = size * 0.7 / terrain.radius;
             for (let attempt = 0; attempt < 12; attempt++) {
                 x = at[0] + random.signed() * spread; y = at[1] + random.signed() * spread; z = at[2] + random.signed() * spread;
+                if (genes[g + G.roots] > ROOTED && this.builtOver(x, y, z, SEEDLING)) continue;
                 if (original >= 0 || terrain.heightAt(x, y, z) < 0 === wet) break;
             }
             this.spawn(i, x, y, z, 1, 0.6);
@@ -1201,7 +1205,9 @@ export class Simulation {
             // the heavy need a bigger hole
             if (!weaves && random.next() >= (0.1 + this.genes[i * GENE_COUNT + G.attack]) / (1 + t.mass[i])) return -1;
             if (s.dens() >= s.capacity / 2 || s.nearest(x, y, z, DEN_SPACING) >= 0) return -1;
-            den = s.found(x, y, z, this.height[i], -1, HOUSES.indexOf(weaves ? 'nest' : 'burrow'), this.tick);
+            const house = HOUSES.indexOf(weaves ? 'nest' : 'burrow');
+            if (s.count >= s.capacity || !this.clear(i, x, y, z, house)) return -1;
+            den = s.found(x, y, z, this.height[i], -1, house, this.tick);
             if (den < 0) return -1;
             if (weaves) this.holding[i] = 0;
             this.energy[i] *= 1 - DEN_COST;
@@ -1209,6 +1215,42 @@ export class Simulation {
         }
         this.settleIn(i, den);
         return den;
+    }
+
+    /** How wide a grown plant is where it stands. Trees have slim trunks, and bushes are as wide as their leaves. */
+    private stem(j: number): number {
+        const t = this.traits;
+        return t.radius[j] * Math.min(1, t.radius[j] / t.tall[j]);
+    }
+
+    /**
+     * Clears the ground for a house of this kind. The more has grown there the more work it is, and an edge makes it easier.
+     * Returns whether the ground is free. When it is too much work, everything stays as it was.
+     */
+    private clear(i: number, x: number, y: number, z: number, kind: number): boolean {
+        const { plantGrid: grid, traits: t, uid, hp } = this, { size } = QUALITIES[HOUSES[kind]], reach = size + 0.3, inTheWay: number[] = [];
+        let work = 0;
+        for (let cz = grid.coordinate(z - reach); cz <= grid.coordinate(z + reach); cz++) {
+            for (let cy = grid.coordinate(y - reach); cy <= grid.coordinate(y + reach); cy++) {
+                const row = (cz * grid.dim + cy) * grid.dim, end = grid.start[row + grid.coordinate(x + reach) + 1];
+                for (let s = grid.start[row + grid.coordinate(x - reach)]; s < end; s++) {
+                    const j = grid.items[s];
+                    if (uid[j] === 0 || t.rooted[j] === 0 || hp[j] <= 0) continue;
+                    if ((this.x[j] - x) ** 2 + (this.y[j] - y) ** 2 + (this.z[j] - z) ** 2 >= (size + this.stem(j)) ** 2) continue;
+                    inTheWay.push(j);
+                    work += hp[j] * this.richness(j);
+                }
+            }
+        }
+        work *= CLEARING / (1 + this.gets(i, Use.CRACK));
+        if (work > CLEARS * this.energy[i]) return false;
+        this.energy[i] -= work;
+        for (const j of inTheWay) {
+            // it is left to rot where it stood
+            this.litterAt(this.cell[j], hp[j] * this.richness(j));
+            hp[j] = 0;
+        }
+        return true;
     }
 
     /** The young stay at home until they get hungry. */
@@ -1244,7 +1286,9 @@ export class Simulation {
                 this.settleIn(i, home = house);
                 if (!samePeople(s.sign[home], sign)) s.sign[home] = sign;
             } else {
-                s.kind[home] = houseFor(this.memes, i * MEME_COUNT);
+                const plan = houseFor(this.memes, i * MEME_COUNT);
+                if (!this.clear(i, s.x[home], s.y[home], s.z[home], plan)) return this.denLife(i, home, hunger, dark);
+                s.kind[home] = plan;
                 s.sign[home] = sign;
                 s.wood[home] = 1;
                 s.work[home] = foresight(t.wits[i]);
@@ -1261,7 +1305,9 @@ export class Simulation {
             }
             // nobody around has one, so somebody has to begin
             if (home < 0 && kind === Item.STICK && this.height[i] > 0.02 && random.next() < FOUNDING * builds && s.nearest(px, py, pz, HUT_SPACING, undefined, 0, false) < 0) {
-                home = s.found(px, py, pz, this.height[i], sign, houseFor(this.memes, i * MEME_COUNT), this.tick);
+                const plan = houseFor(this.memes, i * MEME_COUNT);
+                if (s.count >= s.capacity || !this.clear(i, px, py, pz, plan)) return -1;
+                home = s.found(px, py, pz, this.height[i], sign, plan, this.tick);
                 if (home < 0) return -1;
                 s.work[home] = foresight(t.wits[i]);
                 this.settleIn(i, home);
@@ -1331,7 +1377,7 @@ export class Simulation {
             }
         }
         const planting = this.carried[i] > 0 ? this.habit(i, 'planting') : 0;
-        if (planting > 0 && d > inside && d < FIELD && random.next() < planting && this.roomAt(px, py, pz, ELBOW_ROOM)) this.carried[i] = 1;
+        if (planting > 0 && d > inside && d < FIELD && random.next() < planting && this.roomAt(px, py, pz, ELBOW_ROOM) && !s.covers(px, py, pz, ELBOW_ROOM)) this.carried[i] = 1;
         const wants = delivers || (planting > 0 && d > FIELD * 0.8 && random.next() < planting) || this.loot[i] > 0 || (kind === Item.COPPER && s.machine[home] === Machine.NONE && s.finished(home) >= 1 && this.habit(i, 'industry') > 0) || (dark && hunger < 0.8) || this.sick[i] > 0 || this.staysIn(i, hunger) || (hunger > 0.5 && s.store[home] > 4);
         return wants && d > inside * 0.6 ? home : -1;
     }
@@ -2523,6 +2569,12 @@ export class Simulation {
         this.mate[i] = mate;
     }
 
+    /** Whether a house stands where this would grow. */
+    private builtOver(x: number, y: number, z: number, width: number): boolean {
+        const scale = (this.terrain.radius + Math.max(0, this.terrain.heightAt(x, y, z))) / Math.sqrt(x * x + y * y + z * z);
+        return this.structures.covers(x * scale, y * scale, z * scale, width);
+    }
+
     /** Whether there is a gap between the plants here that a seed can grow in. */
     private roomAt(x: number, y: number, z: number, elbow: number): boolean {
         const { plantGrid: grid, uid, traits: t, growth } = this;
@@ -2592,6 +2644,8 @@ export class Simulation {
         const child = this.freeCritters[this.capacity - 1 - this.population];
         inherit(this.random, this.seeds, i * GENE_COUNT, -1, child * GENE_COUNT, this.genes);
         if (this.genes[child * GENE_COUNT + G.roots] <= ROOTED || this.plants >= this.settings.maxPlants) return 0;
+        // on the floor of a house it gets trodden down
+        if (this.structures.covers(this.x[i], this.y[i], this.z[i], SEEDLING)) return 0;
         this.spawn(child, this.x[i], this.y[i], this.z[i], SEED_SIZE, SEED_RESERVE);
         this.generation[child] = this.seedGeneration[i];
         this.litterAt(this.cell[i], 6);
@@ -2671,6 +2725,7 @@ export class Simulation {
             const x = this.x[i] + random.signed() * spread, y = this.y[i] + random.signed() * spread, z = this.z[i] + random.signed() * spread;
             // a seed in the wrong element is lost, and so is one that lands on somebody else
             if (plant && (this.terrain.heightAt(x, y, z) < 0 !== this.height[i] < 0 || !this.roomAt(x, y, z, elbow))) continue;
+            if (rooted && this.builtOver(x, y, z, this.stem(i))) continue;
             this.spawn(child, x, y, z, t.birthSize[i], 0);
             // its body comes out of what its parent gave it, so it is smaller when that was little
             const price = (rooted ? GROWTH_COST : MEAT_PER_MASS) * this.traits.mass[child];

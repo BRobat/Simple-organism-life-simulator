@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { DENS, HOUSES, Machine, MAX_POTS, MAX_STONE, MAX_WOOD, STRUCTURE_STRIDE } from '../Simulation/structures.ts'
+import { DENS, HOUSES, Machine, MAX_POTS, MAX_STONE, MAX_WOOD, QUALITIES, STRUCTURE_STRIDE } from '../Simulation/structures.ts'
 import type { House } from '../Simulation/structures.ts'
 import { pot, stick, stone } from './critter-geometry.ts'
 
@@ -8,7 +8,6 @@ const POLES = MAX_WOOD
 /** Clouds of smoke above each engine. */
 const PUFFS = 6
 /** Radius of the ring of stones. */
-const RING: Record<House, number> = { tent: 0.27, fort: 0.36, longhouse: 0.42, granary: 0.27, earthHouse: 0.32, nest: 0.2, burrow: 0.2 }
 
 /** Place, lean, turn and length of the poles, in the order they are put up. */
 type Pole = [x: number, y: number, z: number, lean: number, turn: number, length: number]
@@ -153,7 +152,7 @@ export default class Huts {
 
         for (let o = 0; o < structures.length; o += STRUCTURE_STRIDE) {
             const wood = structures[o + 3], rocks = Math.min(MAX_STONE, Math.round(structures[o + 4])), full = structures[o + 5], own = structures[o + 6]
-            const kind = structures[o + 7], house = HOUSES[kind], ring = RING[house]
+            const kind = structures[o + 7], house = HOUSES[kind], ring = QUALITIES[house].size
             place.fromArray(structures, o)
             up.copy(place).normalize()
             turn.setFromUnitVectors(y, up).multiply(spin.setFromAxisAngle(y, own * Math.PI * 2))

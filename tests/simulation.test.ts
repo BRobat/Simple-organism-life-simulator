@@ -1362,3 +1362,32 @@ test('a body holds what it took to grow it, and the young get no more than their
         assert.ok(s.growth[one] === 1 && s.population > 1, `grew to ${s.growth[one]}, ${s.population} alive`);
     }
 });
+
+test('a house takes up ground: nothing sprouts in it, and what grows there has to be cleared first', () => {
+    const { s, i, hut } = household(0, 0), { structures: huts } = s, { size } = QUALITIES[HOUSES[huts.kind[hut]]];
+    const from = (j: number) => Math.hypot(s.x[j] - huts.x[hut], s.y[j] - huts.y[hut], s.z[j] - huts.z[hut]);
+    const plants = () => Array.from(s.alive.subarray(0, s.population)).filter((j) => s.traits.rooted[j] === 1 && s.hp[j] > 0);
+    const covers = huts.covers;
+    const within = (solid: boolean) => {
+        huts.covers = solid ? covers : () => false;
+        for (const j of plants()) s.hp[j] = 0;
+        const r = Math.hypot(huts.x[hut], huts.y[hut], huts.z[hut]);
+        s.release('plants', [huts.x[hut] / r, huts.y[hut] / r, huts.z[hut] / r], 0.9, 80);
+        for (let t = 0; t < 600; t++) { s.energy[i] = s.traits.maxEnergy[i]; s.step(); }
+        return plants().filter((j) => from(j) < size).length;
+    };
+    assert.ok(within(false) > 0, 'they would grow there otherwise');
+    assert.equal(within(true), 0);
+    assert.ok(plants().length > 5, `${plants().length} plants`);
+
+    // the ground next to it: somebody fit clears it with much effort, and a tired one cannot
+    const clear = (s as unknown as { clear(i: number, x: number, y: number, z: number, kind: number): boolean }).clear.bind(s);
+    const j = plants().sort((a, b) => from(a) - from(b))[0], at = [s.x[j], s.y[j], s.z[j]] as const;
+    s.energy[i] = 0.01;
+    assert.equal(clear(i, ...at, 0), false);
+    assert.ok(s.hp[j] > 0);
+    const before = s.energy[i] = 1e4;
+    assert.equal(clear(i, ...at, 0), true);
+    assert.equal(s.hp[j], 0);
+    assert.ok(s.energy[i] < before);
+});

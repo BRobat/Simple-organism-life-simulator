@@ -32,6 +32,8 @@ interface Qualities {
     /** How well it shelters those inside, and how far around it that is. */
     comfort: number;
     inside: number;
+    /** Radius of the ground it stands on. Nothing grows there. */
+    size: number;
     /** Protection it gives without a single stone, 0 to 1. */
     walls: number;
     /** Size of the store, and how fast what is in there rots. */
@@ -41,15 +43,15 @@ interface Qualities {
     lasts: number;
     burns: boolean;
 }
-const PLAIN: Qualities = { comfort: 0.85, inside: 0.35, walls: 0, room: 1, rot: 1, lasts: 1, burns: true };
+const PLAIN: Qualities = { comfort: 0.85, inside: 0.35, size: 0.27, walls: 0, room: 1, rot: 1, lasts: 1, burns: true };
 export const QUALITIES: Record<House, Qualities> = {
     tent: PLAIN,
-    fort: { ...PLAIN, walls: 0.6, room: 0.5 },
-    longhouse: { ...PLAIN, comfort: 1.3, inside: 0.55 },
+    fort: { ...PLAIN, size: 0.36, walls: 0.6, room: 0.5 },
+    longhouse: { ...PLAIN, comfort: 1.3, inside: 0.55, size: 0.42 },
     granary: { ...PLAIN, comfort: 0.6, room: 3, rot: 0.25 },
-    earthHouse: { ...PLAIN, lasts: 2.5, burns: false },
-    nest: { ...PLAIN, comfort: 0.3, inside: 0.25, room: 0.01 },
-    burrow: { ...PLAIN, comfort: 0.35, inside: 0.25, room: 0.01, walls: 0.5, burns: false },
+    earthHouse: { ...PLAIN, size: 0.32, lasts: 2.5, burns: false },
+    nest: { ...PLAIN, comfort: 0.3, inside: 0.25, size: 0.2, room: 0.01 },
+    burrow: { ...PLAIN, comfort: 0.35, inside: 0.25, size: 0.2, room: 0.01, walls: 0.5, burns: false },
 };
 
 /** The house that suits somebody with these memes, which start at `o`. Those who hold nothing dear live in tents. */
@@ -62,6 +64,8 @@ export function houseFor(memes: ArrayLike<number>, o: number): number {
 }
 
 const GRID_CELL = 1;
+/** Radius of the widest house. */
+const WIDEST = Math.max(...HOUSES.map((house) => QUALITIES[house].size));
 
 /** Huts that critters have built. Each belongs to the people whose sign it carries. */
 export class Structures {
@@ -253,6 +257,22 @@ export class Structures {
             }
         }
         return n;
+    }
+
+    /** Whether something this wide on the ground would be in the way of a house. */
+    covers(x: number, y: number, z: number, width: number): boolean {
+        const { grid } = this, reach = WIDEST + width;
+        const x0 = grid.coordinate(x - reach), x1 = grid.coordinate(x + reach);
+        for (let cz = grid.coordinate(z - reach); cz <= grid.coordinate(z + reach); cz++) {
+            for (let cy = grid.coordinate(y - reach); cy <= grid.coordinate(y + reach); cy++) {
+                const row = (cz * grid.dim + cy) * grid.dim, end = grid.start[row + x1 + 1];
+                for (let s = grid.start[row + x0]; s < end; s++) {
+                    const id = grid.items[s];
+                    if (this.uid[id] !== 0 && (this.x[id] - x) ** 2 + (this.y[id] - y) ** 2 + (this.z[id] - z) ** 2 < (this.qualities(id).size + width) ** 2) return true;
+                }
+            }
+        }
+        return false;
     }
 
     nearest(x: number, y: number, z: number, reach: number, sign?: number, before = 0, dens?: boolean): number {
