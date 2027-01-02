@@ -58,7 +58,9 @@ export default class Critters {
             uniforms: { uBlend, uTime, uHop, uEye },
         })
         this.crowd = new Crowd(scene, {
-            attributes: ATTRIBUTES, place: 4, size: (records, o) => records[o + 7],
+            attributes: ATTRIBUTES, place: 4, 
+            // there can be more bodies than animals, and little is left of most: the detailed model is for the living
+            size: (records, o) => records[o + 7] * (records[o + 15] & StateBit.CORPSE ? 0.3 : 1),
             near: createCritterGeometry(NEAR), far: createCritterGeometry(FAR),
             capacity, maxDetailed: MAX_DETAILED, material: this.material, shadowMaterial, radius,
         })

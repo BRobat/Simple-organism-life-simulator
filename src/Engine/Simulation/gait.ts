@@ -30,6 +30,8 @@ export function roundLength(speed: number, leg: number): number {
  * cares where they are. Here that becomes the motion of a body with some weight. It is only for looks: nothing reads it back.
  */
 export class Gait {
+    /** The pose of a body that just lies in water, see `pack`. */
+    static readonly AFLOAT = 63 * 64 * 64;
     /** Direction it faces, length 1. */
     readonly facing: Float32Array;
     /** Of the legs, 2 pi for one full round, and how much of it and of the turn was new in the latest step. */

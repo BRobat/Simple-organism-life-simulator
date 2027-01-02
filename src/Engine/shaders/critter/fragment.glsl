@@ -114,8 +114,8 @@ void main() {
         vec3 spot = sin(vRest * 10.0 + vMarks.x * 40.0);
         color = mix(color, vec3(0.28, 0.02, 0.22), step(0.32, spot.x * spot.y * spot.z));
     }
-    // the dead lose their color and end up as pale as bone
-    if (dead > 0.5) color = mix(mix(vec3(dot(color, vec3(0.33))), color, 0.35), vec3(0.62, 0.57, 0.46), smoothstep(1.0, 1.6, dead) * 0.85 + 0.1);
+    // the dead lose their color and turn to earth, so that they do not stand out among the living
+    if (dead > 0.5) color = mix(mix(vec3(dot(color, vec3(0.33))), color, 0.6) * 0.6, vec3(0.11, 0.065, 0.035), smoothstep(1.0, 1.5, dead) * 0.85 + 0.1);
 
     // leaves are lit from both sides
     if (leaf > 0.5 && dot(normal, view) < 0.0) normal = -normal;

@@ -249,6 +249,8 @@ void main() {
     diet = aTraits.z;
     leafy = smoothstep(0.08, 0.45, aTraits.w);
     spiky = smoothstep(0.1, 0.65, aTraits.y);
+    // what is left of the dead has neither
+    if (corpse > 0.5) { leafy *= aLook.y; spiky *= aLook.y; }
     walking = aBody.x; climbing = aBody.y; attack = aBody.z;
     baby = 1.0 - smoothstep(0.4, 1.0, aLook.x);
     fat = aLook.y;
@@ -322,14 +324,16 @@ void main() {
     mat3 tip = turnX(-aGait.w * land - 0.2 * sin(round_) * running * moving * land) * turnZ(0.05 * stride * (1.0 - running) * land);
     p = tip * p;
     n = tip * n;
+    mat3 fall = turnZ(aLook.z < 0.5 ? 1.5 : -1.5);
     if (corpse > 0.5) {
-        // on its back, legs in the air, until it sinks into the ground
-        mat3 fall = turnZ(2.85);
+        // on its side. The less there is left of it, the smaller and flatter it gets, until it is gone into the ground
+        float fresh = aLook.y, flat_ = mix(0.3, 0.9, fresh), left = mix(0.45, 1.0, smoothstep(0.0, 0.85, fresh)) * (0.3 + 0.7 * aLook.w);
         p = fall * p;
         n = fall * n;
-        p.y *= 0.8;
-        height = body.y * 0.75 - 0.9 * (1.0 - aLook.w);
-        p *= 0.45 + 0.55 * aLook.w;
+        p *= vec3(1.0, flat_, 1.0) * left;
+        n.y /= flat_;
+        // in water it goes down
+        height = water > 0.5 ? -0.5 - 0.5 * (1.0 - fresh) : body.x * flat_ * left * 0.8;
     }
     p.y += height;
     vec3 ground = mix(aPrevious.xyz, aCurrent.xyz, uBlend);
@@ -365,7 +369,7 @@ void main() {
     float blink = smoothstep(0.97, 0.99, sin(uTime * (0.9 + 0.4 * aLook.z) + own * 3.0));
     float lid = max(max(asleep, corpse), max(blink, 0.18 * smoothstep(0.5, 0.6, diet)));
     vec3 faceX = tip * sit * pose * vec3(1.0, 0.0, 0.0), faceY = tip * sit * pose * vec3(0.0, 1.0, 0.0);
-    if (corpse > 0.5) { faceX = turnZ(2.85) * faceX; faceY = turnZ(2.85) * faceY; }
+    if (corpse > 0.5) { faceX = fall * faceX; faceY = fall * faceY; }
     vFaceX = vec4(right * faceX.x + up * faceX.y + forward * faceX.z, lid);
     vFaceY = vec4(right * faceY.x + up * faceY.y + forward * faceY.z, eyeSize);
     vEyes = vec2(eyeAngle, 0.12 * sin(uTime * 0.9 + own));

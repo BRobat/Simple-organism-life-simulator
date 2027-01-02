@@ -266,6 +266,8 @@ export class SnapshotWriter {
             out[o + 25] = s.meat[c] / s.corpseMeat[c];
             out[o + 31] = 0;
             out.fill(0, o + 32, o + STRIDE);
+            // those that died in water lie right on its surface
+            if (x[id] ** 2 + y[id] ** 2 + z[id] ** 2 < (s.terrain.radius + 1e-4) ** 2) out[o + 32] = out[o + 33] = Gait.AFLOAT;
             out[o + 27] = Math.min(1, s.meat[c] / Math.min(6, s.corpseMeat[c] * 0.5));
         }
 
