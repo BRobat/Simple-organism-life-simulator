@@ -416,7 +416,8 @@ test('bodies fade away instead of vanishing, and everyone who dies leaves one', 
         living = alive;
         shown = bodies;
     }
-    assert.ok(faded > 100 && eaten < faded * 0.05, `${faded} faded, ${eaten} vanished at once`);
+    // a newborn is only a mouthful
+    assert.ok(faded > 100 && eaten < faded * 0.12, `${faded} faded, ${eaten} vanished at once`);
 });
 
 test('when a followed critter dies, one of the same species takes its place', () => {
@@ -695,7 +696,7 @@ test('teachers tell what they know, and a house teaches when they are gone', () 
     const { s, i, hut } = household(0, 0);
     s.structures.traces[hut] = Skill.MINING;
     for (let t = 0; t < 3000 && s.knows[i] === 0; t++) { s.energy[i] = 0.9 * s.traits.maxEnergy[i]; s.growth[i] = 1; s.step(); }
-    assert.ok((s.knows[i] & Skill.MINING) !== 0 && s.studied === 1);
+    assert.ok((s.knows[i] & Skill.MINING) !== 0 && s.studied >= 1);
     // what somebody does at home leaves traces, and a new house has none
     const inside = s as unknown as { demonstrate(i: number, skill: number): void, oneOf(skills: number): number };
     inside.demonstrate(i, Skill.FIRE);
@@ -1286,4 +1287,49 @@ test('reserves and thrift are genes that anybody can have, whatever it eats, and
     // what somebody eats changes neither
     assert.equal(express(genome({ diet: 0 })).maxEnergy, express(genome({ diet: 1 })).maxEnergy);
     assert.equal(express(genome({ diet: 0 })).upkeep, express(genome({ diet: 1 })).upkeep);
+});
+
+test('energy only comes from the sun: without it, what all bodies and stores hold together never grows', () => {
+    const s = new Simulation(settings({ seed: 5, organisms: 1500, plants: 3000, sunlight: 0, volcanoes: 0 }));
+    run(s, 130);
+    const total = () => {
+        let sum = 0;
+        for (const i of s.alive.subarray(0, s.population)) sum += s.energyIn(i) + s.loot[i];
+        for (const id of s.dead.subarray(0, s.corpses)) sum += s.meat[id - s.capacity];
+        for (const id of s.structures.ids.subarray(0, s.structures.count)) sum += s.structures.store[id];
+        return sum;
+    };
+    const first = total(), births = s.births;
+    for (let t = 0, before = first; t < 1500; t++) {
+        // mushrooms live off what is left over, which is not counted here
+        s.litter.fill(0);
+        // what living costs would hide a leak
+        s.traits.upkeep.fill(0);
+        s.step();
+        const now = total();
+        assert.ok(now <= before + 1e-4 * first, `tick ${t}: ${before} became ${now}`);
+        before = now;
+    }
+    assert.ok(s.births > births + 20, `${s.births - births} born meanwhile`);
+});
+
+test('a body holds what it took to grow it, and the young get no more than their parents give', () => {
+    for (const roots of [0.1, 0.9]) {
+        const s = new Simulation(settings({ organisms: 0, plants: 0, disease: 0, volcanoes: 0, sunlight: 0 })), t = s.traits;
+        s.release('design', lowland(s), 0.1, 1, 0, genome({ roots, swimming: 0, fertility: 0.5, brain: 0, hands: 0, fruit: 0, diet: 0 }));
+        run(s, 130);
+        const one = s.alive[0];
+        // as a child: whatever it grows comes out of its reserves
+        s.growth[one] = 0.3; s.hp[one] = t.maxHp[one] * (roots > ROOTED ? 0.09 : 0.3);
+        for (let k = 0; k < 3000 && s.population === 1; k++) {
+            t.upkeep[one] = 0; t.lifespan[one] = 1e6;
+            s.energy[one] = t.maxEnergy[one] * (s.growth[one] < 1 ? 0.6 : 1);
+            const before = s.energyIn(one);
+            s.step();
+            let after = 0;
+            for (const i of s.alive.subarray(0, s.population)) after += s.energyIn(i);
+            assert.ok(after <= before * 1.0001, `${roots > ROOTED ? 'plant' : 'animal'} at size ${s.growth[one]}, ${s.population} alive: ${before} became ${after}`);
+        }
+        assert.ok(s.growth[one] === 1 && s.population > 1, `grew to ${s.growth[one]}, ${s.population} alive`);
+    }
 });

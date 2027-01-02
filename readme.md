@@ -62,7 +62,7 @@ only a name for what its genes add up to (`plantKind` in `snapshot.ts`).
 
 - Plants need light, rain (`terrain.moisture`) and nutrients (`soil`). Taller neighbours take the light, and seeds need a gap to sprout in.
 - The sun gives every area only so much (`SUN_POWER`, and the `sunlight` setting: "sun power" in the page). All leaves there share it, taller ones get more, and the same light feeds sun animals. Nothing keeps anybody apart: where there are too many, they do not get enough (`shareSun`).
-- Energy is not made on the way. A plant is worth to its eater what it cost to grow (`richness`), so a small one is a small meal, and a carcass holds the body and all the reserves that were in it.
+- Energy is not made on the way. A plant is worth to its eater what it cost to grow (`richness`), so a small one is a small meal. A body costs what it will be worth as a carcass, and the young get no more than their parents give (`energyIn`). So there can only be a few hunters for many plant eaters, and a test adds it all up.
 - Everything dead, and droppings, become `litter`, which rots into `soil`. Mushrooms live off litter and speed that up.
 - Grazers strip grown plants down to a stump that grows back. Sprouts are eaten whole. Height, thorns and poison protect; climbers and big animals reach further, `immunity` helps against poison.
 - Animals that eat fruit drop the seeds somewhere else.

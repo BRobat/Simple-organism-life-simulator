@@ -69,10 +69,10 @@ const SOIL_SLICES = 60;
 const SOIL_CELLS = 4;
 
 // Energy economy, per tick unless noted
-const UPKEEP = 0.045;
+const UPKEEP = 0.035;
 const MOVE_COST = 0.03;
 const PHOTO_INCOME = 1.3;
-const SUN_POWER = 6;          // energy that the noon sun gives a unit of area per tick, for all leaves there together
+const SUN_POWER = 7;          // energy that the noon sun gives a unit of area per tick, for all leaves there together
 const SUN_PATCHES = 2;         // patches of soil along each side of the areas it is shared in
 const UNDERGROWTH = 0.15;      // how high leaves on the ground count as
 const SUN_INTERVAL = 64;       // ticks between two counts of the leaves
@@ -86,7 +86,7 @@ const REGROWTH = 0.004;       // share of the leaves per tick
 /** Plants considered when looking for food. */
 const MAX_PLANTS = 40;
 const FEED_RATE = 2.2;
-const MEAT_PER_MASS = 60;
+const MEAT_PER_MASS = 80;      // energy in a body, which is also what it takes to grow one
 
 // Plants, per tick unless noted
 const LEAF_INCOME = 8;
@@ -100,6 +100,8 @@ const MUSHROOM_ROOM = 0.18;   // the same for mushrooms
 const ELBOW_ROOM = 0.185;     // no seed sprouts closer than this to another plant, and further from wide ones
 const GROWTH_COST = 50;        // energy for each unit of mass
 const RIPENING = 0.0012;       // share of the full fruit
+const SEED_SIZE = 0.2;         // of a grown plant
+const SEED_RESERVE = 0.25;     // share of a grown plant's reserves
 const SEED_LIFE = 700;         // ticks an animal carries a seed for, at most
 
 // Soil. Plants draw on it, and weathering rock and litter put it back. Litter is everything that was alive:
@@ -108,7 +110,7 @@ const SOIL_ENERGY = 2400;       // energy that plants can make out of a unit of 
 const WEATHERING = 0.001;
 const ROT = 0.0012;            // share of the litter that turns into soil
 const DROPPINGS = 0.6;        // share of what is eaten
-const CORPSE_DECAY = 0.0012;
+const CORPSE_DECAY = 0.0005;
 
 // Disease. Strains fit the family they come from, so a species that takes over is an easy target.
 const CONTAGION_RANGE = 0.4;
@@ -189,7 +191,8 @@ const TIRES = 0.9993;          // share of a good rest that is left after a tick
 const FRESH = 0.25;            // how much less the well rested need
 const NURSERY = 1;             // and how much faster their young grow, without eating more
 const CLEAN = 0.6;             // share of the squalor it keeps out
-const HEIRLOOM = 0.7;          // how much more energy the newborn start with
+const HEIRLOOM = 0.7;          // how much less gets lost when they have young
+const DEVOTED = 0.2;           // and how much more of their energy they give them
 const WARMTH = 0.6;            // that much more shelter
 const COOKING = 0.5;           // extra energy out of a meal, paid by the fire
 const SMOKE = 0.3;             // how fast food rots over a fire, relative to usual
@@ -2158,6 +2161,17 @@ export class Simulation {
         return best;
     }
 
+    /** Energy in somebody: all that went into the body, and what it has in reserve. */
+    energyIn(i: number): number {
+        const t = this.traits;
+        return this.energy[i] + (t.rooted[i] === 1 ? this.hp[i] * this.richness(i) + this.ripe[i] : t.mass[i] * this.growth[i] ** 2 * MEAT_PER_MASS);
+    }
+
+    /** What a plant puts into each seed that is carried away. */
+    private seedPrice(j: number): number {
+        return SEED_SIZE ** 2 * GROWTH_COST * this.traits.mass[j] + SEED_RESERVE * this.traits.maxEnergy[j];
+    }
+
     /** Energy in each bit of a plant: what it cost to grow, no more and no less. */
     private richness(j: number): number {
         return GROWTH_COST * this.traits.mass[j] / this.traits.maxHp[j];
@@ -2275,10 +2289,10 @@ export class Simulation {
             if (hp[i] < full && e > maxEnergy * 0.2 && this.sick[i] <= 0) { hp[i] = Math.min(full, hp[i] + 0.05 * pace * (1 + 2 * rested) / (1 + this.filth[this.patchOf[this.cell[i]]])); e -= 0.03 * pace; }
             if (growth[i] < 1) {
                 if (e > maxEnergy * 0.15) {
-                    const care = 1 + NURSERY * rested, grown = Math.min(1 - growth[i], 0.0015 * pace * care);
+                    const grown = Math.min(1 - growth[i], 0.0015 * pace * (1 + NURSERY * rested));
+                    e -= grown * (2 * growth[i] + grown) * t.mass[i] * MEAT_PER_MASS;
                     growth[i] += grown;
                     hp[i] += grown * t.maxHp[i];
-                    e -= grown / care * t.mass[i] * 30;
                 }
             } else if (this.broodCooldown[i] > 0) {
                 this.broodCooldown[i] -= pace / (1 + BARREN * this.filth[this.patchOf[this.cell[i]]] ** 3);
@@ -2357,9 +2371,10 @@ export class Simulation {
             const bite = Math.min(ripe[j], FEED_RATE * appetite * (1 + 0.5 * t.grasp[i])), gain = bite * Math.max(t.plantGain[i], 0.4 * t.meatGain[i]);
             ripe[j] -= bite;
             // a planter gives up a seed for that of a plant that bears more
-            const planting = this.habit(i, 'planting'), worth = t.fruit[j] * (1 - t.poison[j]);
-            if (this.carried[i] === 0 ? this.random.next() < 0.08 + 0.25 * planting : worth > this.seedWorth[i] && this.random.next() < 0.25 * planting) {
+            const planting = this.habit(i, 'planting'), worth = t.fruit[j] * (1 - t.poison[j]), price = this.seedPrice(j);
+            if (this.energy[j] <= price) { /* nothing to put into a seed */ } else if (this.carried[i] === 0 ? this.random.next() < 0.08 + 0.25 * planting : worth > this.seedWorth[i] && this.random.next() < 0.25 * planting) {
                 this.seedWorth[i] = worth;
+                this.energy[j] -= price;
                 this.carried[i] = 100 + this.random.next() * SEED_LIFE;
                 this.seedGeneration[i] = this.generation[j] + 1;
                 this.seeds.set(this.genes.subarray(j * GENE_COUNT, (j + 1) * GENE_COUNT), i * GENE_COUNT);
@@ -2577,7 +2592,7 @@ export class Simulation {
         const child = this.freeCritters[this.capacity - 1 - this.population];
         inherit(this.random, this.seeds, i * GENE_COUNT, -1, child * GENE_COUNT, this.genes);
         if (this.genes[child * GENE_COUNT + G.roots] <= ROOTED || this.plants >= this.settings.maxPlants) return 0;
-        this.spawn(child, this.x[i], this.y[i], this.z[i], 0.2, 0.4);
+        this.spawn(child, this.x[i], this.y[i], this.z[i], SEED_SIZE, SEED_RESERVE);
         this.generation[child] = this.seedGeneration[i];
         this.litterAt(this.cell[i], 6);
         this.plantBirths++;
@@ -2641,7 +2656,8 @@ export class Simulation {
         const paired = partner >= 0 && this.uid[partner] !== 0;
         const litter = t.litter[i];
         // cloning works anywhere but wastes more; finding a partner is what being social buys
-        const share = 0.6 * e * (paired ? 0.9 : 0.7) * (1 + HEIRLOOM * this.rested[i]) / litter;
+        const given = 0.6 + DEVOTED * this.rested[i], lost = (paired ? 0.1 : 0.3) * (1 - HEIRLOOM * this.rested[i]);
+        const share = given * e * (1 - lost) / litter;
         const plant = t.rooted[i] === 1;
         // tall plants let their seeds fly further
         const spread = plant ? 0.2 + 0.25 * random.next() + 0.9 * t.tall[i] : 0.12;
@@ -2656,9 +2672,11 @@ export class Simulation {
             // a seed in the wrong element is lost, and so is one that lands on somebody else
             if (plant && (this.terrain.heightAt(x, y, z) < 0 !== this.height[i] < 0 || !this.roomAt(x, y, z, elbow))) continue;
             this.spawn(child, x, y, z, t.birthSize[i], 0);
-            // the first leaves of a seedling come out of what its parent gave it
-            const sprout = rooted ? GROWTH_COST * this.traits.mass[child] * this.traits.birthSize[child] ** 2 : 0;
-            this.energy[child] = Math.max(0, Math.min(share - sprout, this.traits.maxEnergy[child]));
+            // its body comes out of what its parent gave it, so it is smaller when that was little
+            const price = (rooted ? GROWTH_COST : MEAT_PER_MASS) * this.traits.mass[child];
+            const size = this.growth[child] = Math.min(t.birthSize[i], Math.sqrt(0.7 * share / price));
+            this.hp[child] = this.traits.maxHp[child] * (rooted ? size * size : size);
+            this.energy[child] = Math.min(share - price * size * size, this.traits.maxEnergy[child]);
             this.generation[child] = this.generation[i] + 1;
             if (!plant && !rooted) this.settleIn(child, this.homeOf(i));
             if (rooted) this.plantBirths++;
@@ -2668,7 +2686,7 @@ export class Simulation {
         }
         this.broodCooldown[i] = 200;
         if (!plant) this.show(i, Effect.BIRTH);
-        return e * 0.4;
+        return e * (1 - given);
     }
 
     private die(k: number, cause: number): void {
@@ -2699,8 +2717,7 @@ export class Simulation {
             this.uid[id] = this.nextUid++;
             this.x[id] = this.x[i]; this.y[id] = this.y[i]; this.z[id] = this.z[i];
             this.cell[id] = this.cell[i];
-            const body = this.growth[i] * this.growth[i];
-            this.meat[c] = this.traits.mass[i] * body * MEAT_PER_MASS + this.energy[i];
+            this.meat[c] = this.energyIn(i);
             this.corpseMeat[c] = this.meat[c];
             this.corpseRadius[c] = this.traits.radius[i] * this.growth[i];
             for (let m = 0; m < 3; m++) this.corpseColor[c * 3 + m] = this.genes[i * GENE_COUNT + FIRST_MARKER + m];
