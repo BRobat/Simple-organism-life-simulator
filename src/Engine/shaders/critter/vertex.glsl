@@ -13,8 +13,9 @@ attribute vec4 aCurrent;  // position, radius
 attribute vec4 aHeading;  // direction, how far round the legs are. See gait.ts
 attribute vec4 aGait;     // pose at the previous snapshot and now, turned since then, how steeply it goes up
 attribute vec4 aColor;    // rgb, state bits
-attribute vec4 aTraits;   // swimming, armor, diet, photosynthesis
-attribute vec4 aBody;     // walking, climbing, attack, vision
+attribute vec4 aTraits;   // four numbers in each: swimming, armor, diet, photosynthesis; and the genes for size, fat, climbing, vision
+attribute vec4 aBody;     // four numbers in each: walking, climbing, attack, vision; and the genes for height, lifespan, fertility, thrift;
+                          // aggression, fear, social, immunity; poison, fruit, waterAffinity, hands
 attribute vec4 aHands;    // colour of its sign plus 1 or 0 for none, brain, how far it sits up, what it holds with 0.5 more while using it
 attribute vec4 aLook;     // growth, fullness, individual number 0 to 1, activity. Corpses: freshness and what still shows
 
@@ -34,7 +35,8 @@ flat varying vec4 vState; // 0 alive, 1 just died, 2 nothing but bones; selected
 flat varying vec4 vMarks; // individual number, sign, what it wears, which thing this is or 0 for skin
 flat varying vec4 vFaceX; // the head's own axes, and how far the lids are shut
 flat varying vec4 vFaceY; // and how big the eyes are
-flat varying vec2 vEyes;  // how far they look to the side, and where they glance
+flat varying vec3 vEyes;  // how far they look to the side, where they glance, and how much paler the belly is than the back
+flat varying vec4 vCoat;  // which pattern, how fine, how bold, and how far its colour is from that of the skin
 
 #ifndef SHADOW_PASS
 #include <common>
@@ -54,7 +56,7 @@ float armAngle(float side, float rear, float full, float strike, float stride) {
     return rear - (side > 0.0 ? mix(0.5, 1.15, full) - strike : 0.5) - 0.25 * stride * side;
 }
 
-// Asleep, eating, in water, speed: see pack() in gait.ts.
+// Four numbers in one: see packed() in body.ts. For a pose they are asleep, eating, in water and speed, see gait.ts.
 vec4 unpacked(float pose) {
     return mod(floor(pose / vec4(1.0, 64.0, 4096.0, 262144.0) + 0.0001), 64.0) / 63.0;
 }
@@ -62,6 +64,7 @@ vec4 unpacked(float pose) {
 // The critter's shape and pose, shared by all its bones.
 float swim, diet, attack, baby, fat, own, feeding, moving, running, air, round_, reach, stride, land, asleep, corpse, alive, water, climbing, walking, leafy, spiky;
 float legLength, rear, chest, full, strike, headSize, slim, crouch, held, haft, head, worn, eyeSize, eyeAngle;
+float tailSize, tailWide, bushy, curl, earSize, earWide, floppy, hornSize, hornLean, hornBend, stout, paws, hump, snout, beak;
 vec3 body, skull;
 mat3 pose, sit;
 
@@ -86,6 +89,8 @@ vec3 onBody(vec3 p) {
     p.xy *= 1.0 - upper;
     p.y += 1.15 * upper * breast;
     p.z -= 0.9 * upper * breast;
+    // a hump over the shoulders
+    p.y += hump * max(0.0, p.y) * exp(-3.0 * p.z * p.z);
     return p * body;
 }
 
@@ -100,9 +105,12 @@ vec3 onHead(vec3 p, vec3 neck) {
 }
 
 vec3 onTail(vec3 p) {
-    float t = -p.z, size = 0.55 + 0.45 * walking + 0.35 * swim;
-    p = vec3(p.xy * mix(0.17, 0.27, swim), p.z * size);
-    p.y += (1.0 - swim) * (0.75 * t * t - 0.5 * corpse * t) * size;
+    float t = -p.z, size = (0.55 + 0.45 * walking + 0.35 * swim) * tailSize;
+    // thin as a whip or as bushy as that of a squirrel, hanging down or curled over the back
+    float wide = mix(tailWide * (1.0 + bushy * 2.6 * smoothstep(0.15, 0.8, t)), 0.27, swim);
+    p = vec3(p.xy * wide, p.z * size);
+    p.y += (1.0 - swim) * (curl * t * t - 0.5 * corpse * t) * size;
+    p.z += (1.0 - swim) * max(0.0, curl - 0.6) * 0.75 * t * t * t * size;
     p.x += sin(uTime * 3.2 + own - t * 2.0) * 0.22 * t * t * alive * (1.0 - 0.7 * asleep) * (1.0 - swim);
     // it starts inside the hips, and keeps level when they turn
     return sitUp(turnX(rear) * p + vec3(0.0, 0.03 - 0.1 * (1.0 - swim), -body.z * 0.88));
@@ -111,9 +119,9 @@ vec3 onTail(vec3 p) {
 // The head before it is scaled and turned: meat eaters have a longer, narrower muzzle.
 vec3 muzzled(vec3 p) {
     float muzzle = smoothstep(0.1, 1.0, p.z);
-    p.xy *= 1.0 - (0.12 + 0.3 * diet) * muzzle;
-    p.y -= 0.16 * muzzle;
-    p.z *= 1.0 + (0.12 + 0.4 * diet) * muzzle;
+    p.xy *= 1.0 - (0.12 + 0.2 * diet + 0.5 * beak) * muzzle;
+    p.y -= (0.16 + 0.15 * max(0.0, snout)) * muzzle;
+    p.z *= 1.0 + snout * muzzle;
     return p;
 }
 
@@ -153,8 +161,8 @@ vec3 place(vec4 joint, vec3 neck, inout vec3 n, out vec3 face) {
     if (bone < 6) {
         float side = bone == 2 || bone == 4 ? -1.0 : 1.0, front = bone < 4 ? -1.0 : 1.0;
         // good climbers have big feet, swimmers have flippers
-        float thick = 0.13 + 0.05 * climbing + 0.03 * fat;
-        p.xz *= thick * (1.0 + 0.5 * climbing * smoothstep(0.7, 1.0, -p.y));
+        float thick = (0.13 + 0.05 * climbing + 0.03 * fat) * stout * (front > 0.0 ? 1.0 + paws * smoothstep(0.5, 1.0, -p.y) : 1.0);
+        p.xz *= thick * (1.0 + 0.3 * climbing * smoothstep(0.7, 1.0, -p.y));
         p.xz *= mix(vec2(1.0), vec2(0.45, 2.2), swim);
         p.y *= legLength;
         // At a walk, legs across from each other go together. Those who run bound: the front legs land, then the hind legs push.
@@ -181,12 +189,13 @@ vec3 place(vec4 joint, vec3 neck, inout vec3 n, out vec3 face) {
         float side = bone == 7 || bone == 9 ? -1.0 : 1.0, size = grown(bone);
         mat3 lean;
         if (ear) {
-            p = vec3(p.x * 0.17, p.y * 0.62, p.z * 0.08) * (0.35 + 0.65 * size) * step(0.12, size);
+            // round like a mouse's, long like a hare's, or hanging like a hound's
+            p = vec3(p.x * 0.17 * earWide * (1.0 + 0.9 * (earWide - 1.0) * smoothstep(0.3, 0.9, p.y)), p.y * 0.62, p.z * 0.08) * (0.35 + 0.65 * size) * step(0.12, size) * earSize;
             float twitch = 0.12 * sin(uTime * 1.7 + own + side) + 0.45 * moving * running * sin(round_ - 0.6) + 0.5 * asleep;
-            lean = turnZ(-side * (0.4 + 0.5 * diet)) * turnX(-0.25 - twitch);
+            lean = turnZ(-side * (0.3 + 0.5 * diet + 0.35 * (earWide - 1.0) + 1.9 * floppy)) * turnX(-0.25 - twitch * (1.0 - 0.7 * floppy));
         } else {
-            p = vec3(p.x * 0.11, p.y * 0.65, p.z * 0.11 + p.y * p.y * 0.7) * size;
-            lean = turnZ(-side * 0.45) * turnX(0.55);
+            p = vec3(p.x * 0.11, p.y * 0.65, p.z * 0.11 + p.y * p.y * hornBend) * size * hornSize;
+            lean = turnZ(-side * 0.45) * turnX(hornLean);
         }
         n = sit * pose * n;
         p = lean * p + skull * (ear ? vec3(0.5 * side, 0.72, -0.25) : vec3(0.42 * side, 0.78, 0.15));
@@ -245,13 +254,16 @@ void main() {
     asleep = doing.x;
     alive = 1.0 - corpse;
 
-    swim = smoothstep(0.22, 0.7, aTraits.x);
-    diet = aTraits.z;
-    leafy = smoothstep(0.08, 0.45, aTraits.w);
-    spiky = smoothstep(0.1, 0.65, aTraits.y);
+    vec4 traits = unpacked(aTraits.x), frame = unpacked(aTraits.y);
+    vec4 able = unpacked(aBody.x), build = unpacked(aBody.y), temper = unpacked(aBody.z), rest = unpacked(aBody.w);
+    swim = smoothstep(0.22, 0.7, traits.x);
+    diet = traits.z;
+    leafy = smoothstep(0.18, 0.5, traits.w);
+    // armour is a shell on the round ones, and quills on the slender ones
+    spiky = smoothstep(0.25, 0.65, traits.y) * smoothstep(0.35, 0.5, build.w);
     // what is left of the dead has neither
     if (corpse > 0.5) { leafy *= aLook.y; spiky *= aLook.y; }
-    walking = aBody.x; climbing = aBody.y; attack = aBody.z;
+    walking = able.x; climbing = able.y; attack = able.z;
     baby = 1.0 - smoothstep(0.4, 1.0, aLook.x);
     fat = aLook.y;
     own = aLook.z * 40.0;
@@ -272,27 +284,60 @@ void main() {
 
     // Proportions, in body radii. Swimmers are long and low, the well fed are round.
     body = vec3(0.6 + 0.16 * fat, 0.58 + 0.14 * fat, 0.95 + 0.4 * swim - 0.1 * baby);
+    // the thrifty are long and lean, the others short and round
+    float lean_ = smoothstep(0.1, 0.9, build.w), shell = smoothstep(0.25, 0.65, traits.y) * (1.0 - smoothstep(0.35, 0.5, build.w));
+    body *= mix(vec3(1.22, 1.15, 0.8), vec3(0.78, 0.78, 1.2 - 0.1 * swim), lean_);
+    // those drawn to water are flat and wide, the others narrow and deep
+    body.xy *= mix(vec2(0.88, 1.08), vec2(1.28, 0.78), rest.z * (1.0 - 0.6 * swim));
+    body *= 1.0 + shell * vec3(0.15, 0.15, 0.1);
+    // reserves are carried on the back
+    hump = 0.3 * smoothstep(0.55, 0.95, frame.y) * (1.0 - swim);
     body.xy *= 1.0 + 0.03 * breath;
-    slim = 0.28 + 0.25 * swim;
+    // many young need wide hips, and who is made to last has stout legs
+    slim = mix(0.5, -0.3, build.z) + 0.25 * swim;
+    stout = mix(0.6, 1.1, build.y);
+    paws = 0.35 * rest.w;
+    // a tail to signal with, ears for the fearful, and horns and jaws for the fierce
+    tailSize = mix(0.18, 1.45, temper.z);
+    tailWide = mix(0.08, 0.24, build.y);
+    bushy = smoothstep(0.55, 0.8, build.z) * smoothstep(0.2, 0.5, temper.z);
+    curl = mix(-0.35, 1.3, temper.w);
+    earSize = 0.35 + 1.25 * temper.y;
+    earWide = mix(0.8, 2.4, smoothstep(0.55, 0.75, temper.z));
+    floppy = smoothstep(0.35, 0.2, temper.x);
+    hornSize = 0.55 + 0.6 * temper.x;
+    // straight up, forward, or back over the neck
+    hornLean = mix(-0.9, 0.9, rest.y);
+    hornBend = mix(-0.9, 0.9, rest.x);
+    // fruit are best picked with a beak, and meat torn off with a long muzzle
+    beak = smoothstep(0.62, 0.72, rest.y);
+    snout = mix(-0.05, 0.5, temper.w * temper.w) + 0.2 * diet + 0.2 * beak;
     legLength = (0.42 + 0.5 * walking) * (1.0 - 0.55 * swim) * (1.0 - 0.3 * baby);
+    // the same way in the same time, so longer legs swing less
+    float longer = mix(0.45, 2.5, pow(build.x, 1.4)) * (1.0 - 0.25 * shell);
+    stout /= sqrt(max(1.0, longer));
+    legLength *= longer;
+    reach *= min(1.35, 1.0 / longer);
     crouch = asleep * (1.0 - water) * 0.75;
     rear = 0.95 * smoothstep(0.08, 0.9, aHands.z) * land * (1.0 - asleep) * (1.0 - 0.6 * feeding);
     sit = turnX(-rear);
     chest = 0.36 * rear;
     slim *= 1.0 - 0.6 * rear;
     strike = step(0.25, aHands.w - code) * full * sin(uTime * 14.0) * 0.6;
-    headSize = 0.5 + 0.13 * baby + 0.07 * diet + 0.1 * aHands.y;
-    skull = headSize * vec3(0.95, 0.88, 1.0);
+    // the small have big heads
+    headSize = mix(0.72, 0.48, frame.x) + 0.13 * baby + 0.07 * diet + 0.16 * aHands.y;
+    skull = headSize * vec3(0.85 + 0.25 * temper.x, 0.88, 1.06 - 0.14 * temper.x);
     // hunters look ahead, the hunted look around
-    eyeAngle = mix(1.05, 0.52, diet);
-    eyeSize = (0.15 + 0.1 * aBody.w) * (1.0 + 0.35 * baby);
+    eyeAngle = mix(1.0, 0.74, diet);
+    eyeSize = (0.19 + 0.13 * able.w) * (1.0 + 0.35 * baby);
 
     // nose to the ground when eating, looking around when idle
     float nod = feeding * land * (0.75 + 0.18 * sin(uTime * 7.0 + own)) + asleep * 0.35 + 0.04 * cos(2.0 * round_) * moving * land;
     float look = (1.0 - moving) * (1.0 - asleep) * (1.0 - feeding) * alive * 0.45 * sin(uTime * 0.6 + own) * sin(uTime * 0.23 + own * 2.0);
     // the head stays level when the body sits up
     pose = turnX(rear) * turnY(look) * turnX(nod);
-    vec3 neck = vec3(0.0, mix(0.42, 0.12, swim) - nod * 0.35, body.z * 0.86 + 0.12 + nod * 0.1);
+    float longNeck = 1.7 * pow(rest.y, 1.6) * (1.0 - 0.8 * swim) * (1.0 - 0.5 * baby);
+    vec3 neck = vec3(0.0, mix(0.25 + 0.27 * body.y / 0.66, 0.12, swim) + longNeck - nod * (0.35 + 1.1 * longNeck), body.z * 0.86 + 0.12 + 0.2 * longNeck + nod * (0.1 + 0.4 * longNeck));
 
     // the growth that is here or next to it, and how much of it there is
     int packed_ = int(aBare.w + 0.5), growth = packed_ % 32;
@@ -359,7 +404,7 @@ void main() {
         else vTissue.yzw = vec3(0.0);
     }
     vColor = aColor.rgb;
-    vTraits = aTraits;
+    vTraits = vec4(traits.xyz, build.w);
     float thing = aFirst.w > 19.5 ? aFirst.w - 10.0 : 0.0;
     if (thing == 11.0 && ((head > 3.5 && head < 5.5) || head > 6.5)) thing = head + 10.0;
     if (thing == 16.0 && head > 13.5) thing = 24.0;
@@ -367,12 +412,13 @@ void main() {
     vState = vec4(corpse * (2.0 - aLook.y), bit(state, 4.0), floor(state / 32.0), bit(state, 16.0));
     // a quick blink every few seconds, each in its own time
     float blink = smoothstep(0.97, 0.99, sin(uTime * (0.9 + 0.4 * aLook.z) + own * 3.0));
-    float lid = max(max(asleep, corpse), max(blink, 0.18 * smoothstep(0.5, 0.6, diet)));
+    float lid = max(max(asleep, corpse), blink);
     vec3 faceX = tip * sit * pose * vec3(1.0, 0.0, 0.0), faceY = tip * sit * pose * vec3(0.0, 1.0, 0.0);
     if (corpse > 0.5) { faceX = fall * faceX; faceY = fall * faceY; }
     vFaceX = vec4(right * faceX.x + up * faceX.y + forward * faceX.z, lid);
     vFaceY = vec4(right * faceY.x + up * faceY.y + forward * faceY.z, eyeSize);
-    vEyes = vec2(eyeAngle, 0.12 * sin(uTime * 0.9 + own));
+    vEyes = vec3(eyeAngle, 0.12 * sin(uTime * 0.9 + own), rest.z);
+    vCoat = vec4(temper.w, build.z, rest.x, rest.y);
     gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
 
 #ifndef SHADOW_PASS

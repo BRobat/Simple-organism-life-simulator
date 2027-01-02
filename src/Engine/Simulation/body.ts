@@ -10,17 +10,23 @@ export const BODY_SHAPE = 15;
 
 const share = (value: number, from: number, to: number) => Math.max(0, Math.min(1, (value - from) / (to - from)));
 
+/** Four numbers from 0 to 1 in one float, in steps of 1/63. The shader takes them apart again. */
+export const packed = (a: number, b: number, c: number, d: number) =>
+    Math.round(a * 63) + 64 * Math.round(b * 63) + 4096 * Math.round(c * 63) + 262144 * Math.round(d * 63);
+
 /** Writes what critter `i` looks like. Everything is about 0 to 1, taken from what its body can really do. */
 export function writeBody(s: Bodies, i: number, out: Float32Array, o: number): void {
     const { traits } = s;
-    out[o] = traits.swim[i];
-    out[o + 1] = traits.armor[i];
-    out[o + 2] = s.genes[i * GENE_COUNT + G.diet];
-    out[o + 3] = traits.photoGain[i];
-    out[o + 4] = share(traits.walkSpeed[i], 0, 0.035);
-    out[o + 5] = share(traits.maxSlope[i], 0.3, 1.5);
-    out[o + 6] = share(traits.damage[i], 0, 18);
-    out[o + 7] = share(traits.vision[i], 0.4, 1.1);
+    const { genes } = s, g = i * GENE_COUNT;
+    out[o] = packed(traits.swim[i], traits.armor[i], genes[g + G.diet], Math.min(1, traits.photoGain[i]));
+    out[o + 1] = packed(genes[g + G.size], genes[g + G.fat], genes[g + G.climbing], genes[g + G.vision]);
+    // free
+    out[o + 2] = out[o + 3] = 0;
+    out[o + 4] = packed(share(traits.walkSpeed[i], 0, 0.035), share(traits.maxSlope[i], 0.3, 1.5), share(traits.damage[i], 0, 18), share(traits.vision[i], 0.4, 1.1));
+    // genes that do their work out of sight leave a mark on the body too, so that those who differ look different
+    out[o + 5] = packed(genes[g + G.height], genes[g + G.lifespan], genes[g + G.fertility], genes[g + G.thrift]);
+    out[o + 6] = packed(genes[g + G.aggression], genes[g + G.fear], genes[g + G.social], genes[g + G.immunity]);
+    out[o + 7] = packed(genes[g + G.poison], genes[g + G.fruit], genes[g + G.waterAffinity], genes[g + G.hands]);
     out[o + 8] = s.growth[i];
     // how round it is: full reserves show more on those who are built to have large ones
     out[o + 9] = Math.min(1, share(s.energy[i], 0, traits.maxEnergy[i]) * (0.6 + 0.8 * s.genes[i * GENE_COUNT + G.fat]));

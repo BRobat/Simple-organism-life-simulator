@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { PLANT_STRIDE, PlantBit, writeBody, writePlant } from '../Simulation/body.ts'
 import type { Bodies } from '../Simulation/body.ts'
-import { SAFE_LAND, express } from '../Simulation/genes.ts'
+import { G, SAFE_LAND, express } from '../Simulation/genes.ts'
 import type { TraitName, Traits } from '../Simulation/genes.ts'
 import { STRIDE, StateBit, plantKind } from '../Simulation/snapshot.ts'
 import type { PlantKind } from '../Simulation/snapshot.ts'
@@ -79,8 +79,10 @@ export default class Preview {
             // fins and a tail make it longer
             size = traits.radius * (3 + 2 * traits.swim)
             // some sit up
-            this.middle = inWater ? 0 : traits.radius * (0.9 + 0.4 * traits.upright)
-            this.distance = 2.6 * size ** 0.6 * 0.375 ** 0.4
+            // and some have long legs or a long neck, as in the shader
+            const extra = inWater ? 0 : 1.6 * genes[G.height] ** 1.4 + 1.7 * genes[G.fruit] ** 1.6 * (1 - 0.8 * traits.swim)
+            this.middle = inWater ? 0 : traits.radius * (0.9 + 0.4 * traits.upright + 0.5 * extra)
+            this.distance = 2.6 * size ** 0.6 * 0.375 ** 0.4 * (1 + 0.2 * extra)
         }
         this.floor.visible = !inWater
         this.floor.scale.setScalar(size * 0.75)

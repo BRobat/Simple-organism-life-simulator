@@ -193,7 +193,6 @@ const peopleName = (hue) => {
     return name.charAt(0).toUpperCase() + name.slice(1)
 }
 /** These do nothing until somebody takes root. */
-const PLANT_GENES = ['height', 'fruit', 'poison']
 const HIDDEN_GENES = ['red', 'green', 'blue']
 const readable = (name) => name.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)
 
@@ -341,7 +340,7 @@ const critterRows = (critter) => {
             ...MEMES.map((meme, m) => [meme, critter.memes[m]]).filter(([meme, value]) => meme !== 'sign' && value >= 0).map(([meme, value]) => row(meme, bar(value))),
         ] : []),
         title('Genes'),
-        ...Object.entries(genes).filter(([gene]) => !HIDDEN_GENES.includes(gene) && (plant || !PLANT_GENES.includes(gene))).map(([gene, value]) => row(readable(gene), bar(value))),
+        ...Object.entries(genes).filter(([gene]) => !HIDDEN_GENES.includes(gene)).map(([gene, value]) => row(readable(gene), bar(value))),
     ]
 }
 
@@ -352,7 +351,7 @@ byId('followAction').addEventListener('click', toggleFollow)
 byId('stopFollowAction').addEventListener('click', toggleFollow)
 
 const nameOf = ({ genes }) => {
-    const name = generateName(genes.red, genes.green, genes.blue)
+    const name = generateName(genes)
     return name.charAt(0).toUpperCase() + name.slice(1)
 }
 
@@ -435,7 +434,7 @@ const updateDesign = () => {
     memeInputs.forEach((input) => { input.disabled = !clever })
     byId('designCulture').textContent = clever ? 'Culture' : 'Culture (needs more brain)'
     preview.show(design, clever ? designMemes[M.sign] : -1)
-    byId('designName').textContent = nameOf({ genes: { red: design[G.red], green: design[G.green], blue: design[G.blue] } })
+    byId('designName').textContent = nameOf({ genes: Object.fromEntries(GENES.map((gene, g) => [gene, design[g]])) })
     byId('designText').textContent = describeDesign(preview)
 }
 const designSlider = (name, id, min, value, onInput) => {
