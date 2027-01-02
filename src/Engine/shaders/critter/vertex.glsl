@@ -61,7 +61,7 @@ vec4 unpacked(float pose) {
 
 // The critter's shape and pose, shared by all its bones.
 float swim, diet, attack, baby, fat, own, feeding, moving, running, air, round_, reach, stride, land, asleep, corpse, alive, water, climbing, walking, leafy, spiky;
-float legLength, rear, full, strike, headSize, slim, crouch, held, haft, head, worn, eyeSize, eyeAngle;
+float legLength, rear, chest, full, strike, headSize, slim, crouch, held, haft, head, worn, eyeSize, eyeAngle;
 vec3 body, skull;
 mat3 pose, sit;
 
@@ -81,6 +81,11 @@ vec3 onBody(vec3 p) {
     // narrow at the hips, deep at the chest
     p.xy *= 1.0 - slim * (1.0 - smoothstep(-1.0, 0.3, p.z));
     p.y += 0.1 * p.z;
+    // who sits up carries the weight on the hips, and has a small chest
+    float upper = chest * smoothstep(-0.5, 0.6, p.z), breast = max(0.0, -p.y);
+    p.xy *= 1.0 - upper;
+    p.y += 1.15 * upper * breast;
+    p.z -= 0.9 * upper * breast;
     return p * body;
 }
 
@@ -164,7 +169,7 @@ vec3 place(vec4 joint, vec3 neck, inout vec3 n, out vec3 face) {
         p.xz *= 1.0 - 0.25 * arm;
         p.y *= 1.0 - 0.1 * arm;
         mat3 hip = turnX(mix(swing + tuck * front, armAngle(side, rear, full, strike, stride), arm)) * turnZ(side * (0.12 + 0.9 * swim));
-        p = hip * p + vec3(side * body.x * 0.62, -body.y * 0.35, front * body.z * 0.5);
+        p = hip * p + vec3(side * body.x * 0.62, -body.y * 0.35, front * body.z * 0.5) * vec3(1.0 - chest * step(0.0, front), 1.0 - 2.0 * chest * step(0.0, front), 1.0);
         n = hip * turnZ(-side * REST_LEAN) * n;
         if (front < 0.0) return p;
         n = sit * n;
@@ -215,7 +220,7 @@ vec3 place(vec4 joint, vec3 neck, inout vec3 n, out vec3 face) {
     p = tilt * ((p - vec3(0.0, 0.2, 0.0)) * size + top);
     n = sit * tilt * n;
     return sitUp(p + turnX(armAngle(1.0, rear, full, strike, stride)) * turnZ(0.12) * vec3(0.0, -legLength * 0.9, 0.0)
-        + vec3(body.x * 0.62, -body.y * 0.35, body.z * 0.5));
+        + vec3(body.x * 0.62 * (1.0 - chest), -body.y * 0.35 * (1.0 - 2.0 * chest), body.z * 0.5));
 }
 
 void main() {
@@ -271,6 +276,8 @@ void main() {
     crouch = asleep * (1.0 - water) * 0.75;
     rear = 0.95 * smoothstep(0.08, 0.9, aHands.z) * land * (1.0 - asleep) * (1.0 - 0.6 * feeding);
     sit = turnX(-rear);
+    chest = 0.36 * rear;
+    slim *= 1.0 - 0.6 * rear;
     strike = step(0.25, aHands.w - code) * full * sin(uTime * 14.0) * 0.6;
     headSize = 0.5 + 0.13 * baby + 0.07 * diet + 0.1 * aHands.y;
     skull = headSize * vec3(0.95, 0.88, 1.0);
