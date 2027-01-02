@@ -4,13 +4,14 @@
 
 attribute vec4 aFirst;    // place in the space of a bone, and which one
 attribute vec4 aSecond;
-attribute vec2 aWeights;  // how much each of them counts. Fins, leaves and spikes are added to the skin they grow on
 attribute vec4 aTissue;   // how much head, limb, horn and leaf this is
-attribute vec4 aBare;     // the normal without the growth that is here or next to it, and which one that is
+attribute vec4 aBare;     // the normal without the growth that is here or next to it, which one that is, and how much each
+                          // bone counts. Fins, leaves and spikes are added to the skin they grow on
 
-attribute vec4 aPrevious; // position, hop phase advanced since the previous snapshot
+attribute vec4 aPrevious; // position, how far the legs went round since the previous snapshot
 attribute vec4 aCurrent;  // position, radius
-attribute vec4 aHeading;  // direction, hop phase
+attribute vec4 aHeading;  // direction, how far round the legs are. See gait.ts
+attribute vec4 aGait;     // pose at the previous snapshot and now, turned since then, how steeply it goes up
 attribute vec4 aColor;    // rgb, state bits
 attribute vec4 aTraits;   // swimming, armor, diet, photosynthesis
 attribute vec4 aBody;     // walking, climbing, attack, vision
@@ -53,8 +54,13 @@ float armAngle(float side, float rear, float full, float strike, float stride) {
     return rear - (side > 0.0 ? mix(0.5, 1.15, full) - strike : 0.5) - 0.25 * stride * side;
 }
 
+// Asleep, eating, in water, speed: see pack() in gait.ts.
+vec4 unpacked(float pose) {
+    return mod(floor(pose / vec4(1.0, 64.0, 4096.0, 262144.0) + 0.0001), 64.0) / 63.0;
+}
+
 // The critter's shape and pose, shared by all its bones.
-float swim, diet, attack, baby, fat, own, feeding, moving, hop, stride, land, asleep, corpse, alive, water, climbing, walking, leafy, spiky;
+float swim, diet, attack, baby, fat, own, feeding, moving, running, air, round_, reach, stride, land, asleep, corpse, alive, water, climbing, walking, leafy, spiky;
 float legLength, rear, full, strike, headSize, slim, crouch, held, haft, head, worn, eyeSize, eyeAngle;
 vec3 body, skull;
 mat3 pose, sit;
@@ -146,9 +152,14 @@ vec3 place(vec4 joint, vec3 neck, inout vec3 n, out vec3 face) {
         p.xz *= thick * (1.0 + 0.5 * climbing * smoothstep(0.7, 1.0, -p.y));
         p.xz *= mix(vec2(1.0), vec2(0.45, 2.2), swim);
         p.y *= legLength;
-        float swing = front * stride * 0.75 * land + water * swim * 0.5 * sin(uTime * 5.0 + own + front);
-        // in the air the legs are tucked in, asleep they are folded away
-        float tuck = land * moving * hop * 0.35 + crouch * 1.2 * -front + corpse * 0.3 * front;
+        // At a walk, legs across from each other go together. Those who run bound: the front legs land, then the hind legs push.
+        float turn = mix(step(0.0, side * front) * 3.1416, 1.5708 + 0.45 * front + 0.15 * side, running * (1.0 - step(0.05, rear)));
+        float at = round_ + turn, lift = max(0.0, -sin(at));
+        float swing = -reach * cos(at) * moving * (1.0 - 0.5 * water) + water * swim * 0.5 * sin(uTime * 5.0 + own + front);
+        // on its way forward the foot is off the ground
+        p.y *= 1.0 - (0.3 + 0.15 * running) * lift * lift * moving * land;
+        // asleep they are folded away
+        float tuck = crouch * 1.2 * -front + corpse * 0.3 * front;
         float arm = front > 0.0 ? max(smoothstep(0.0, 0.3, rear), full * step(0.0, side)) : 0.0;
         p.xz *= 1.0 - 0.25 * arm;
         p.y *= 1.0 - 0.1 * arm;
@@ -166,7 +177,7 @@ vec3 place(vec4 joint, vec3 neck, inout vec3 n, out vec3 face) {
         mat3 lean;
         if (ear) {
             p = vec3(p.x * 0.17, p.y * 0.62, p.z * 0.08) * (0.35 + 0.65 * size) * step(0.12, size);
-            float twitch = 0.12 * sin(uTime * 1.7 + own + side) + 0.5 * moving * hop + 0.5 * asleep;
+            float twitch = 0.12 * sin(uTime * 1.7 + own + side) + 0.45 * moving * running * sin(round_ - 0.6) + 0.5 * asleep;
             lean = turnZ(-side * (0.4 + 0.5 * diet)) * turnX(-0.25 - twitch);
         } else {
             p = vec3(p.x * 0.11, p.y * 0.65, p.z * 0.11 + p.y * p.y * 0.7) * size;
@@ -223,9 +234,10 @@ void main() {
     }
 
     float state = aColor.w;
-    water = bit(state, 1.0);
+    vec4 doing = mix(unpacked(aGait.x), unpacked(aGait.y), uBlend);
+    water = doing.z;
     corpse = bit(state, 2.0);
-    asleep = bit(state, 8.0);
+    asleep = doing.x;
     alive = 1.0 - corpse;
 
     swim = smoothstep(0.22, 0.7, aTraits.x);
@@ -236,12 +248,18 @@ void main() {
     baby = 1.0 - smoothstep(0.4, 1.0, aLook.x);
     fat = aLook.y;
     own = aLook.z * 40.0;
-    feeding = max(step(1.5, aLook.w) * step(aLook.w, 2.5), step(3.5, aLook.w) * step(aLook.w, 4.5)) * alive;
+    feeding = doing.y * alive;
 
-    moving = smoothstep(0.02, 0.2, aPrevious.w) * alive;
-    float phase = aHeading.w - aPrevious.w * (1.0 - uBlend);
-    hop = abs(sin(phase));
-    stride = cos(phase * 2.0) * moving;
+    // in body radii per tick
+    float speed = doing.w * doing.w * 0.64;
+    moving = smoothstep(0.004, 0.035, speed) * alive;
+    running = smoothstep(0.12, 0.24, speed);
+    reach = mix(0.25 + 0.35 * min(1.0, speed / 0.1), 0.75, running);
+    round_ = aHeading.w - aPrevious.w * (1.0 - uBlend);
+    // smooth at the top and on the ground
+    air = 0.5 - 0.5 * cos(round_);
+    air = air * air * (3.0 - 2.0 * air) * running * moving;
+    stride = cos(round_) * moving;
     land = (1.0 - water) * alive;
     float breath = sin(uTime * mix(2.6, 1.3, asleep) + own) * alive;
 
@@ -261,22 +279,23 @@ void main() {
     eyeSize = (0.15 + 0.1 * aBody.w) * (1.0 + 0.35 * baby);
 
     // nose to the ground when eating, looking around when idle
-    float nod = feeding * land * (0.75 + 0.18 * sin(uTime * 7.0 + own)) + asleep * 0.35 - 0.12 * stride * land;
+    float nod = feeding * land * (0.75 + 0.18 * sin(uTime * 7.0 + own)) + asleep * 0.35 + 0.04 * cos(2.0 * round_) * moving * land;
     float look = (1.0 - moving) * (1.0 - asleep) * (1.0 - feeding) * alive * 0.45 * sin(uTime * 0.6 + own) * sin(uTime * 0.23 + own * 2.0);
     // the head stays level when the body sits up
     pose = turnX(rear) * turnY(look) * turnX(nod);
     vec3 neck = vec3(0.0, mix(0.42, 0.12, swim) - nod * 0.35, body.z * 0.86 + 0.12 + nod * 0.1);
 
     // the growth that is here or next to it, and how much of it there is
-    int growth = int(aBare.w + 0.01);
+    int packed_ = int(aBare.w + 0.5), growth = packed_ % 32;
+    vec2 weights = vec2(packed_ / 32 % 256, packed_ / 8192) / 255.0;
     float amount = grown(growth);
     vec3 start = normalize(mix(aBare.xyz, normal, amount) + 1e-5), n = start;
     vec3 p = place(aFirst, neck, n, vFace);
-    if (aWeights.y > 0.0) {
+    if (weights.y > 0.0) {
         vec3 m = start, face;
-        p = p * aWeights.x + place(aSecond, neck, m, face) * aWeights.y;
-        n = n * aWeights.x + m * aWeights.y;
-        vFace = vFace * aWeights.x + face * aWeights.y;
+        p = p * weights.x + place(aSecond, neck, m, face) * weights.y;
+        n = n * weights.x + m * weights.y;
+        vFace = vFace * weights.x + face * weights.y;
     }
 
     // the whole spine swings when swimming
@@ -284,13 +303,18 @@ void main() {
     p.x += wave * sin(uTime * 7.0 + own + p.z * 1.7) * 0.13 * (1.2 - p.z);
 
     // stretch in the air, squash on landing
-    float squash = 1.0 + land * moving * 0.18 * (hop - 0.4);
+    float squash = 1.0 + land * moving * running * 0.2 * (air - 0.4);
     p.y *= squash;
     p.xz /= sqrt(squash);
 
     // body height: standing on its legs, afloat, or lying on its side
-    float stand = (legLength * (1.0 - crouch) + body.y * 0.35) * squash;
-    float height = mix(stand + moving * hop * 0.85 * uHop, -0.12 + 0.06 * sin(uTime * 2.2 + own), water);
+    // legs that reach out carry it lower, which keeps the feet on the ground
+    float stand = (legLength * (1.0 - crouch) * mix(cos(reach * stride), 1.0, running) + body.y * 0.35) * squash;
+    float height = mix(stand + air * 0.6 * uHop, -0.12 + 0.06 * sin(uTime * 2.2 + own), water);
+    // the nose goes up before a jump and uphill, and a walk sways a little
+    mat3 tip = turnX(-aGait.w * land - 0.2 * sin(round_) * running * moving * land) * turnZ(0.05 * stride * (1.0 - running) * land);
+    p = tip * p;
+    n = tip * n;
     if (corpse > 0.5) {
         // on its back, legs in the air, until it sinks into the ground
         mat3 fall = turnZ(2.85);
@@ -308,6 +332,9 @@ void main() {
     vec3 up = normalize(ground);
     vec3 forward = aHeading.xyz - up * dot(aHeading.xyz, up);
     forward = length(forward) < 0.01 ? normalize(cross(up, vec3(1.0, 0.0, 0.3))) : normalize(forward);
+    // from where it faced before
+    float back = aGait.z * (1.0 - uBlend);
+    forward = forward * cos(back) - cross(up, forward) * sin(back);
     vec3 right = cross(up, forward);
     vec3 world = ground + aCurrent.w * (right * p.x + up * p.y + forward * p.z);
 
@@ -330,7 +357,7 @@ void main() {
     // a quick blink every few seconds, each in its own time
     float blink = smoothstep(0.97, 0.99, sin(uTime * (0.9 + 0.4 * aLook.z) + own * 3.0));
     float lid = max(max(asleep, corpse), max(blink, 0.18 * smoothstep(0.5, 0.6, diet)));
-    vec3 faceX = sit * pose * vec3(1.0, 0.0, 0.0), faceY = sit * pose * vec3(0.0, 1.0, 0.0);
+    vec3 faceX = tip * sit * pose * vec3(1.0, 0.0, 0.0), faceY = tip * sit * pose * vec3(0.0, 1.0, 0.0);
     if (corpse > 0.5) { faceX = turnZ(2.85) * faceX; faceY = turnZ(2.85) * faceY; }
     vFaceX = vec4(right * faceX.x + up * faceX.y + forward * faceX.z, lid);
     vFaceY = vec4(right * faceY.x + up * faceY.y + forward * faceY.z, eyeSize);

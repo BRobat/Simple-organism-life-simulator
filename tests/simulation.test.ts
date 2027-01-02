@@ -14,6 +14,7 @@ import { Feuds, PEOPLES, WAR } from '../src/Engine/Simulation/war.ts';
 import { Random } from '../src/Engine/Simulation/random.ts';
 import { PLANT_STRIDE } from '../src/Engine/Simulation/body.ts';
 import type { SimulationSettings } from '../src/Engine/Simulation/simulation.ts';
+import { TURN_RATE } from '../src/Engine/Simulation/gait.ts';
 import { STRIDE, SnapshotWriter, describe, pick, plantKind, successor, trace } from '../src/Engine/Simulation/snapshot.ts';
 import { beyondHorizon } from '../src/Engine/World/horizon.ts';
 import Rig from '../src/Engine/rig.ts';
@@ -622,6 +623,34 @@ test('plants go to the page in a snapshot of their own', () => {
     assert.equal(count, s.animals + s.corpses);
     assert.equal(stats.population + stats.plants, s.population);
     assert.ok(describe(s, uid)?.plant);
+});
+
+test('bodies turn and step smoothly, however much the simulation turns them about', () => {
+    const s = run(new Simulation(settings()), 200), writer = new SnapshotWriter(s), out = new Float32Array(s.capacity * 2 * STRIDE);
+    const before = new Map<number, number[]>();
+    let walked = 0;
+    for (let t = 0; t < 60; t++) {
+        const ticks = t % 4 === 3 ? 2 : 1;
+        run(s, ticks);
+        writer.write(out, 0);
+        const animals = Array.from(s.alive.subarray(0, s.population)).filter((i) => !s.traits.rooted[i]), now = new Map<number, number[]>();
+        animals.forEach((i, k) => {
+            const r = Array.from(out.subarray(k * STRIDE, (k + 1) * STRIDE)), last = before.get(s.uid[i]);
+            assert.ok(r.every(Number.isFinite));
+            assert.ok(Math.abs(Math.hypot(r[8], r[9], r[10]) - 1) < 1e-4, 'faces somewhere');
+            now.set(s.uid[i], r);
+            if (!last) return;
+            const turned = Math.acos(Math.min(1, r[8] * last[8] + r[9] * last[9] + r[10] * last[10]));
+            assert.ok(turned < TURN_RATE * ticks + 0.03, `turned by ${turned}`);
+            // the legs go on from where they were, and the pose as well
+            assert.ok(Math.abs(Math.sin((last[11] + r[3] - r[11]) / 2)) < 1e-4, 'the legs jumped');
+            assert.equal(r[32], last[33]);
+            if (r[3] > 0.1) walked++;
+        });
+        before.clear();
+        for (const [uid, r] of now) before.set(uid, r);
+    }
+    assert.ok(walked > 1000, `${walked} steps`);
 });
 
 test('stones, sticks and bones lie on dry ground and never run over', () => {

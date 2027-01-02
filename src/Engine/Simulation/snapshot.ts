@@ -8,12 +8,13 @@ import type { House } from './structures.ts';
 import { G, GENE_COUNT, GENES } from './genes.ts';
 import type { GeneName, Traits } from './genes.ts';
 import { BODY_SHAPE, PLANT_STRIDE, writeBody, writePlant } from './body.ts';
+import { Gait } from './gait.ts';
 import { CAUSES, KIN_DISTANCE_SQ } from './simulation.ts';
 import type { Simulation } from './simulation.ts';
 import type { Vec3 } from './terrain.ts';
 
 /** Floats per rendered body. The layout matches the attributes in World/critters.ts. */
-export const STRIDE = 32;
+export const STRIDE = 36;
 
 /** Bits of the state float. */
 export const StateBit = { WATER: 1, CORPSE: 2, SELECTED: 4, ASLEEP: 8, SICK: 16, EFFECT: 32 } as const;
@@ -149,13 +150,15 @@ export function plantKind({ traits: t, inWater }: Pick<Simulation, 'traits' | 'i
 export class SnapshotWriter {
     private readonly simulation: Simulation;
     private readonly previous: Float32Array;
-    private readonly phase: Float32Array;
+    private readonly gait: Gait;
+    private tick: number;
     private readonly seen: Int32Array;
 
     constructor(simulation: Simulation) {
         this.simulation = simulation;
         this.previous = new Float32Array(simulation.capacity * 3);
-        this.phase = new Float32Array(simulation.capacity);
+        this.gait = new Gait(simulation.capacity);
+        this.tick = simulation.tick;
         this.seen = new Int32Array(simulation.capacity);
     }
 
@@ -175,7 +178,8 @@ export class SnapshotWriter {
     /** Fills `out` with all animals and corpses, and returns the number of records and the totals. */
     write(out: Float32Array, selected: number): { count: number; stats: Stats } {
         const s = this.simulation, { x, y, z, genes, traits, uid, capacity } = s;
-        const { previous, phase, seen } = this;
+        const { previous, gait, seen } = this, ticks = s.tick - this.tick;
+        this.tick = s.tick;
         let filth = 0;
         let sunFeeders = 0, grazers = 0, meatEaters = 0, swimming = 0, sick = 0, holding = 0, atHome = 0, inStore = 0, fires = 0, fuel = 0, copper = 0, joinedHeld = 0, worn = 0;
         const experts = new Array<number>(CRAFT_COUNT).fill(0);
@@ -199,26 +203,18 @@ export class SnapshotWriter {
             if (seen[i] !== uid[i]) {
                 seen[i] = uid[i];
                 previous[p] = x[i]; previous[p + 1] = y[i]; previous[p + 2] = z[i];
-                phase[i] = uid[i] % 7;
+                gait.start(s, i);
             }
-            const radius = traits.radius[i] * s.growth[i];
-            const dx = x[i] - previous[p], dy = y[i] - previous[p + 1], dz = z[i] - previous[p + 2];
-            const moved = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            // One hop per half turn. When it stops moving it still finishes the hop, to not hang in the air.
-            // The cap keeps hops readable when the simulation runs faster than the screen.
-            const rest = Math.PI - phase[i] % Math.PI;
-            const advance = moved > 0.0015 ? Math.min(0.9, moved / radius * 0.75) : rest < Math.PI - 0.01 ? Math.min(0.35, rest) : 0;
-
+            gait.step(s, i, x[i] - previous[p], y[i] - previous[p + 1], z[i] - previous[p + 2], ticks);
             out[o] = previous[p]; out[o + 1] = previous[p + 1]; out[o + 2] = previous[p + 2];
-            phase[i] += advance;
-            if (phase[i] > 200 * Math.PI) phase[i] -= 200 * Math.PI;
-            out[o + 3] = advance;
+            out[o + 3] = gait.advance[i];
             out[o + 4] = previous[p] = x[i];
             out[o + 5] = previous[p + 1] = y[i];
             out[o + 6] = previous[p + 2] = z[i];
-            out[o + 7] = radius;
-            out[o + 8] = s.hx[i]; out[o + 9] = s.hy[i]; out[o + 10] = s.hz[i];
-            out[o + 11] = phase[i];
+            out[o + 7] = traits.radius[i] * s.growth[i];
+            out[o + 8] = gait.facing[p]; out[o + 9] = gait.facing[p + 1]; out[o + 10] = gait.facing[p + 2];
+            out[o + 11] = gait.phase[i];
+            out[o + 32] = gait.posed[i]; out[o + 33] = gait.pose[i]; out[o + 34] = gait.turn[i]; out[o + 35] = gait.climb[i];
             out[o + 12] = genes[g + G.red]; out[o + 13] = genes[g + G.green]; out[o + 14] = genes[g + G.blue];
             out[o + 15] = (s.inWater[i] ? StateBit.WATER : 0) + (uid[i] === selected ? StateBit.SELECTED : 0)
                 + (s.activity[i] === 0 ? StateBit.ASLEEP : 0) + (s.sick[i] > 0 ? StateBit.SICK : 0) + s.effect[i] * StateBit.EFFECT;
@@ -269,6 +265,7 @@ export class SnapshotWriter {
             // how fresh it is, and how much of it still shows: the last bit sinks into the ground
             out[o + 25] = s.meat[c] / s.corpseMeat[c];
             out[o + 31] = 0;
+            out.fill(0, o + 32, o + STRIDE);
             out[o + 27] = Math.min(1, s.meat[c] / Math.min(6, s.corpseMeat[c] * 0.5));
         }
 

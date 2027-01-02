@@ -47,7 +47,8 @@ A plant is one closed skin too: a tube from the root to the top, whose outline t
 fruit pulled out of it.
 Both are one closed skin with every body part a critter can have, modelled as a coarse cage and rounded off
 (`World/critter-geometry.ts`, `World/skin.ts`), and `shaders/critter/vertex.glsl` shapes and
-poses them from the traits (`Simulation/body.ts`). They walk continuously; the hopping is only an animation there.
+poses them from the traits (`Simulation/body.ts`). `Simulation/gait.ts` turns the jumpy moves of the simulation into those of
+a body: slow ones walk with their feet planted, fast ones bound, and nobody turns at once. Nothing reads that back.
 
 The builder (`World/preview.ts`) draws one critter with the same code, from genes set by hand.
 

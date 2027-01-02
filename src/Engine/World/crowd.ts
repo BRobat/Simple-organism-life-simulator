@@ -73,7 +73,8 @@ export default class Crowd {
 
     /** Sorts everyone into near, far and out of sight. */
     private sort(camera: THREE.Vector3): void {
-        this.detail = Math.max(DETAIL_SIZE, this.detail * 0.98)
+        // only with room to spare, or those at the edge would change back and forth
+        if (this.near.geometry.instanceCount < this.near.capacity * 0.7) this.detail = Math.max(DETAIL_SIZE, this.detail * 0.98)
         // too many for the detailed model: keep it for the closest, instead of for whoever comes first
         while (!this.fill(camera)) this.detail *= 1.1
         this.sortedFrom.copy(camera)

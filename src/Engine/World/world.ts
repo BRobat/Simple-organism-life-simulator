@@ -97,7 +97,9 @@ export default class World {
         } else if (message.type === 'heights') {
             this.planet?.setHeights(message.heights)
         } else {
-            this.critters?.setSnapshot(new Float32Array(message.buffer), message.count)
+            const { buffer } = message, recycle = () => this.send({ type: 'recycle', buffer }, [buffer])
+            if (this.critters) this.critters.addSnapshot(new Float32Array(buffer), message.count, message.stats.tick, recycle)
+            else recycle()
             this.stats = message.stats
             this.disasters = message.disasters
             this.rate = message.rate
@@ -105,7 +107,6 @@ export default class World {
             this.selected = message.selected
             if (this.following && this.selected?.uid !== last) this.succeed()
             this.sunDirection.set(Math.cos(message.sunAngle), 0, Math.sin(message.sunAngle))
-            this.send({ type: 'recycle', buffer: message.buffer }, [message.buffer])
         }
     }
 

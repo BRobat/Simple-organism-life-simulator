@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FAR, NEAR, createCritterGeometry, createSkin } from '../src/Engine/World/critter-geometry.ts'
+import { InstancedBufferGeometry, MeshBasicMaterial, Scene, Vector3 } from 'three'
+import Crowd from '../src/Engine/World/crowd.ts'
 import * as plants from '../src/Engine/World/plant-geometry.ts'
 
 /** Every edge runs once in each direction, and one can get from any face to any other. */
@@ -31,7 +33,7 @@ test('a critter hardly needs more than the two bones per corner that the shader 
             assert.ok(weights.slice(2).every((weight) => weight < 0.15), `loses ${weights[2]}`)
         }
         const geometry = createCritterGeometry(detail)
-        for (const name of ['position', 'normal', 'aBare', 'aFirst', 'aWeights']) {
+        for (const name of ['position', 'normal', 'aBare', 'aFirst']) {
             assert.ok(geometry.getAttribute(name).array.every(Number.isFinite), name)
         }
     }
@@ -40,4 +42,21 @@ test('a critter hardly needs more than the two bones per corner that the shader 
 test('a plant is one closed skin, near by and far away', () => {
     assertOnePiece(plants.createPlantSkin(plants.NEAR))
     assertOnePiece(plants.createPlantSkin(plants.FAR))
+})
+
+test('in a crowd nobody changes back and forth between the two models while the camera stands still', () => {
+    const near = new InstancedBufferGeometry(), count = 3000, records = new Float32Array(count * 4)
+    for (let k = 0; k < count; k++) records.set([10, (k % 60 - 30) * 0.05, (Math.floor(k / 60) - 25) * 0.05, 0.02 + 0.3 * (k * 0.618 % 1)], k * 4)
+    const crowd = new Crowd(new Scene(), {
+        attributes: ['aPlace'], place: 0, size: (all, o) => all[o + 3], near, far: new InstancedBufferGeometry(),
+        capacity: count, maxDetailed: 1000, material: new MeshBasicMaterial(), shadowMaterial: new MeshBasicMaterial(), radius: 10,
+    })
+    const detailed: number[] = []
+    for (let t = 0; t < 200; t++) {
+        crowd.setRecords(records, count)
+        crowd.update(new Vector3(13, 0, 0))
+        detailed.push(near.instanceCount)
+    }
+    assert.ok(detailed[0] > 500 && detailed[0] <= 1000, `${detailed[0]} detailed ones`)
+    assert.equal(new Set(detailed.slice(1)).size, 1, `${[...new Set(detailed)]}`)
 })

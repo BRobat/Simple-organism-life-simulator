@@ -184,7 +184,7 @@ export function createCritterGeometry(detail: Detail): THREE.InstancedBufferGeom
     const full = corners.map((from) => place(from, 1)), bare = corners.map((from) => place(from, 0.001))
     const normals = smooth(full, index), plain = smooth(bare, index)
 
-    const data = { position: [] as number[], normal: [] as number[], aBare: [] as number[], aFirst: [] as number[], aSecond: [] as number[], aWeights: [] as number[], aTissue: [] as number[] }
+    const data = { position: [] as number[], normal: [] as number[], aBare: [] as number[], aFirst: [] as number[], aSecond: [] as number[], aTissue: [] as number[] }
     // which growth a corner belongs to, or stands next to
     const growth = corners.map((from) => [...from.keys()].find(isGrowth) ?? 0)
     for (const face of skin.faces) {
@@ -199,12 +199,13 @@ export function createCritterGeometry(detail: Detail): THREE.InstancedBufferGeom
         const leaf = shares.find(([bone]) => bone >= Bone.LEAF && bone < Bone.SPIKE)
         const normal = leaf ? new THREE.Vector3(...leaf[1].at).cross(new THREE.Vector3(1, 0, 0)).normalize() : normals[c]
         data.normal.push(...normal.toArray())
-        data.aBare.push(...plain[c].toArray(), Math.abs(growth[c]))
+        // graphics cards promise no more than 16 attributes, so how much each bone counts shares a number with the growth
+        const counts = [0, 1].map((i) => shares[i] ? Math.round(shares[i][1].weight / total * 255) : 0)
+        data.aBare.push(...plain[c].toArray(), Math.abs(growth[c]) + 32 * (counts[0] + 256 * counts[1]))
         for (const [i, name] of (['aFirst', 'aSecond'] as const).entries()) {
             const share = shares[i]
             data[name].push(...share ? share[1].at.map((v) => v / share[1].weight) : [0, 0, 0], share ? share[0] : 0)
         }
-        data.aWeights.push(...[0, 1].map((i) => shares[i] ? shares[i][1].weight / total : 0))
     })
 
     for (const from of corners) {
@@ -223,10 +224,9 @@ export function createCritterGeometry(detail: Detail): THREE.InstancedBufferGeom
             const at = [position.getX(v), position.getY(v), position.getZ(v)], up = [normal.getX(v), normal.getY(v), normal.getZ(v)]
             data.position.push(...at)
             data.normal.push(...up)
-            data.aBare.push(...up, 0)
+            data.aBare.push(...up, 32 * 255)
             data.aFirst.push(...at, bone)
             data.aSecond.push(0, 0, 0, 0)
-            data.aWeights.push(1, 0)
             data.aTissue.push(0, 0, 0, 0)
         }
         for (const v of geometry.index!.array) index.push(start + v)

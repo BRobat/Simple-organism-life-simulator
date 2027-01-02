@@ -42,7 +42,7 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
         const bodies = message.settings.maxPopulation + simulation.capacity, plants = simulation.capacity;
         const bytes = bodies * STRIDE * 4, plantBytes = plants * PLANT_STRIDE * 4;
         plantBuffers = [new ArrayBuffer(plantBytes), new ArrayBuffer(plantBytes)];
-        buffers = [new ArrayBuffer(bytes), new ArrayBuffer(bytes), new ArrayBuffer(bytes)];
+        buffers = Array.from({ length: 4 }, () => new ArrayBuffer(bytes));
         const { radius, resolution, heights, moisture } = simulation.terrain;
         post({ type: 'terrain', terrain: { radius, resolution, heights, moisture }, bodies, plants });
         last = rateSince = performance.now();
