@@ -3,7 +3,7 @@
 A planet where everything alive is a critter. They evolve into plants, hunters, farmers and builders, pass on what they learn, and
 some of them work out fire, copper and steam.
 
-It shares its name and its idea with the first SOLS (https://bartrobat.com/projects/sols) and was rebuilt from the ground up.
+It shares its name and its idea with the first SOLS (https://bartrobat.com/projects/sols) and was rebuilt from the ground up. The first version is on the branch `SOLS-v1`.
 
 ## Setup
 Download [Node.js](https://nodejs.org/en/download/) (22 or newer to run the tests).
